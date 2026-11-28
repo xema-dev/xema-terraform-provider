@@ -82,8 +82,9 @@ func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp 
 			"pattern": schema.StringAttribute{
 				Required:   true,
 				CustomType: jsontypes.NormalizedType{},
-				Description: "The role's pattern as a JSON object, `{ \"clauses\": [{ \"actions\": [...], \"where\": ..., " +
-					"\"except\": ..., \"bound\": ... }] }` (`where`, `except` and `bound` are optional); write it with " +
+				Description: "The role's pattern as a JSON object, `{ \"clauses\": [{ \"actions\": \"<action glob>\", \"where\": ..., " +
+					"\"except\": [...], \"bound\": ... }] }` (`where`, `except` and `bound` are optional). `actions` is " +
+					"one action glob string per clause; permit several actions with several clauses. Write it with " +
 					"`jsonencode`. It replaces the retired `grants` set.",
 			},
 		},

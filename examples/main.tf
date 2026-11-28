@@ -124,7 +124,7 @@ resource "xema_role" "kb_editor" {
   display_name = "Knowledge Base Editor"
   description  = "Can edit knowledge-base deliverables."
   pattern = jsonencode({
-    clauses = [{ actions = ["deliverable:edit@1"] }]
+    clauses = [{ actions = "deliverable:edit@1" }]
   })
 }
 
@@ -135,7 +135,7 @@ resource "xema_role" "consent_decider" {
   display_name = "Installation consent decider"
   description  = "May decide installation permission consent for this org."
   pattern = jsonencode({
-    clauses = [{ actions = ["authorization:installation-consent.decide@1"] }]
+    clauses = [{ actions = "authorization:installation-consent.decide@1" }]
   })
 }
 
