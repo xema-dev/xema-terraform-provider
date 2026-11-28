@@ -223,7 +223,8 @@ or key-order differences never show as drift.
 > **`xema_role`** declares a custom role definition: `slug` (replaces on
 > change), `display_name`, optional `description` and `pattern`, a JSON object
 > (write it with `jsonencode`) of `{ clauses: [{ actions, where?, except?,
-> bound? }] }`. `grants` is retired: the control plane refuses it with 400
+> bound? }] }`. `actions` is one action glob string per clause (`except` is a
+> list of globs); permit several actions with several clauses. `grants` is retired: the control plane refuses it with 400
 > `ROLE_SPEC_FIELD_RETIRED`. Who holds the role is not part of it.
 > **`xema_role_assignment`** binds one role definition to one principal
 > (`definition_id`, usually `xema_role.<name>.id`; `principal = { kind, ref }`
