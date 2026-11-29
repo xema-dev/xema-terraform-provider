@@ -126,7 +126,10 @@ type APIError struct {
 	// Stage is when a biome install's consent refusal happened, `before-run`
 	// or `after-run`; empty when the server does not report it.
 	Stage string `json:"stage"`
-	body  string
+	// BindingID is the live binding an authorization-binding create refused to
+	// adopt (409 AUTHORIZATION_BINDING_ALREADY_EXISTS); empty otherwise.
+	BindingID string `json:"bindingId"`
+	body      string
 }
 
 func (e *APIError) Error() string {
