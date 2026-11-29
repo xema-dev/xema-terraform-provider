@@ -56,8 +56,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 25 {
-		t.Fatalf("expected 25 resources, got %d", got)
+	if got := len(resources); got != 26 {
+		t.Fatalf("expected 26 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -70,6 +70,7 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 		"xema_public_exposure":       false,
 		"xema_role":                  false,
 		"xema_role_assignment":       false,
+		"xema_authorization_binding": false,
 		"xema_org":                   false,
 		"xema_deliverable_spec":      false,
 		"xema_biome_install":         false,
@@ -123,7 +124,7 @@ func TestResourceSchemasValid(t *testing.T) {
 		}
 	}
 
-	if got := len(xp.DataSources(context.Background())); got != 25 {
+	if got := len(xp.DataSources(context.Background())); got != 26 {
 		t.Fatalf("expected 25 data sources, got %d", got)
 	}
 }

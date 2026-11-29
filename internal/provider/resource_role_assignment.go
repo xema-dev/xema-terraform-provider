@@ -27,11 +27,20 @@ var (
 	_ resource.ResourceWithImportState = (*roleAssignmentResource)(nil)
 )
 
+// roleAssignmentRetirement names what retires the resource.
+const roleAssignmentRetirement = "xema_role_assignment is deprecated in favour of xema_authorization_binding " +
+	"(XEMA-11966) and is removed in the next major provider release, after the moved {} path has shipped. " +
+	"Move existing resources with a `moved { from = xema_role_assignment.<name> to = xema_authorization_binding.<name> }` block."
+
 type roleAssignmentResource struct {
 	client *client.Client
 }
 
 // NewRoleAssignmentResource is the factory registered with the provider.
+//
+// Deprecated: use NewAuthorizationBindingResource. xema_role_assignment is
+// retired in the next major provider release, after the moved {} path to
+// xema_authorization_binding has shipped (XEMA-11966).
 func NewRoleAssignmentResource() resource.Resource {
 	return &roleAssignmentResource{}
 }
@@ -62,6 +71,7 @@ func (r *roleAssignmentResource) Metadata(_ context.Context, req resource.Metada
 func (r *roleAssignmentResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
+		DeprecationMessage: roleAssignmentRetirement,
 		Description: "One role definition held by one principal in the organization, optionally at a scope " +
 			"and in an environment, optionally until a time. Managed through authorization-api's bindings " +
 			"via the control plane, with the credential running Terraform: the route accepts a person's " +

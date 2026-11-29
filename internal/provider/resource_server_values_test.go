@@ -22,6 +22,12 @@ import (
 var notServerFilled = map[string]string{
 	"xema_provider.api_key":                              "write-only secret: the API never returns it",
 	"xema_biome_install.accept_permissions":              "operator intent sent with the install: the server never reports it, so the read-back keeps the configured value",
+	"xema_authorization_binding.definition_id":           "the author's role target: the server stores what it is given, else nothing",
+	"xema_authorization_binding.capability":              "the author's capability target: the server stores what it is given, else nothing",
+	"xema_authorization_binding.environment_ref":         "the author's environment: the server stores what it is given, else nothing",
+	"xema_authorization_binding.until":                   "the author's end time: the server stores what it is given, else nothing",
+	"xema_authorization_binding.where":                   "the author's condition: the door's rewrite is kept in where_normalized, so the declared form is kept",
+	"xema_authorization_binding.except":                  "the author's narrowing: the server stores what it is given, else nothing",
 	"xema_role_assignment.environment_ref":               "the author's environment: the server stores what it is given, else nothing",
 	"xema_role_assignment.until":                         "the author's end time: the server stores what it is given, else nothing",
 	"xema_service_principal.description":                 "the author's text: the server stores what it is given, else nothing",
@@ -66,18 +72,19 @@ func TestOptionalAttributesAcceptTheServersValue(t *testing.T) {
 
 func TestIdentityAttributesPlanAReplacement(t *testing.T) {
 	identity := map[string][]string{
-		"xema_biome_install":      {"biome_id"},
-		"xema_team":               {"slug"},
-		"xema_environment":        {"slug", "kind"},
-		"xema_role":               {"slug"},
-		"xema_role_assignment":    {"definition_id", "scope_ref", "environment_ref", "until"},
-		"xema_skill":              {"slug", "scope", "kind", "parent_slug"},
-		"xema_portal":             {"slug"},
-		"xema_service_principal":  {"name", "display_name"},
-		"xema_model":              {"provider_id", "model_id"},
-		"xema_org_setting":        {"key"},
-		"xema_credential_binding": {"scope_tier", "project_id", "auth_type"},
-		"xema_credential_default": {"scope_tier", "project_id"},
+		"xema_biome_install":         {"biome_id"},
+		"xema_team":                  {"slug"},
+		"xema_environment":           {"slug", "kind"},
+		"xema_role":                  {"slug"},
+		"xema_role_assignment":       {"definition_id", "scope_ref", "environment_ref", "until"},
+		"xema_authorization_binding": {"target_kind", "definition_id", "capability", "scope_ref", "environment_ref", "until"},
+		"xema_skill":                 {"slug", "scope", "kind", "parent_slug"},
+		"xema_portal":                {"slug"},
+		"xema_service_principal":     {"name", "display_name"},
+		"xema_model":                 {"provider_id", "model_id"},
+		"xema_org_setting":           {"key"},
+		"xema_credential_binding":    {"scope_tier", "project_id", "auth_type"},
+		"xema_credential_default":    {"scope_tier", "project_id"},
 	}
 	schemas := resourceSchemas(t)
 	for typeName, names := range identity {

@@ -127,6 +127,7 @@ Each resource kind below has a matching data source (`data.xema_<kind>`) that re
 | `xema_skill`                    | `skill`                 | skill-registry-api    |
 | `xema_role`                     | `role`                  | authorization-api     |
 | `xema_role_assignment`          | `role-assignment`       | authorization-api     |
+| `xema_authorization_binding`    | `authorization-binding` | authorization-api     |
 | `xema_service_principal`        | `service-principal`     | identity-api          |
 | `xema_team`                     | `team`                  | authorization-api     |
 | `xema_environment`              | `environment`           | authorization-api     |
@@ -226,7 +227,7 @@ or key-order differences never show as drift.
 > bound? }] }`. `actions` is one action glob string per clause (`except` is a
 > list of globs); permit several actions with several clauses. `grants` is retired: the control plane refuses it with 400
 > `ROLE_SPEC_FIELD_RETIRED`. Who holds the role is not part of it.
-> **`xema_role_assignment`** binds one role definition to one principal
+> **`xema_role_assignment`** (deprecated: use `xema_authorization_binding`) binds one role definition to one principal
 > (`definition_id`, usually `xema_role.<name>.id`; `principal = { kind, ref }`
 > such as `service` or `user`), optionally at a `scope_ref` (unset is the org
 > root, which reads back), in an `environment_ref`, and until an RFC 3339
@@ -236,6 +237,13 @@ or key-order differences never show as drift.
 > `ROLE_ASSIGNMENT_SPEC_FIELD_RETIRED`). The credential running Terraform must
 > be a person's (an org admin who may confer the role): the route refuses a
 > service token by design, so a pipeline never assigns roles, its own included.
+> **`xema_authorization_binding`** binds a role definition or a capability to one principal
+> (`target_kind`, `definition_id` or `capability`, `principal = { kind, ref }`), with
+> optional `scope_ref`, `environment_ref`, `until`, `where` and `except`. Every attribute
+> replaces it (destroy, then create: a grant gap). A create never adopts a live binding:
+> the 409 names its id; import it. A person's administrator credential is required, and a
+> pipeline runs Terraform with an administrator's short-lived credential. See
+> `docs/resources/authorization_binding.md`.
 > **`xema_service_principal`** creates a machine identity with an OAuth client
 > (`client_id`, `token_endpoint`, `client_secret`). `name` (lowercase, digits and
 > `-`, at most 40 characters), `display_name` and `description` replace it on any

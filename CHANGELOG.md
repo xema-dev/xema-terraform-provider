@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- XEMA-11966: new `xema_authorization_binding` resource and data source: a role or a
+  capability bound to a principal, with `scope_ref`, `environment_ref`, `until`, `where`
+  and `except`. Every field replaces the binding (it has no update, so a replace leaves a
+  grant gap). A create that would adopt a live binding fails with a 409 naming its id and
+  the `terraform import` command. `where` keeps the declared form while the door's
+  normalised form is unchanged (`where_normalized`) and shows an out-of-band change.
+  `xema_role_assignment` is deprecated, retired in the next major provider release after
+  the `moved {}` path has shipped: `moved { from = xema_role_assignment.x to =
+  xema_authorization_binding.x }` keeps the binding id.
 - XEMA-11489: **Breaking:** `xema_role` and `xema_role_assignment` follow the
   control plane's move to authorization-api role definitions and bindings, which
   refuses the old fields (400 `ROLE_SPEC_FIELD_RETIRED` and
