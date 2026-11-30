@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -22,9 +23,10 @@ import (
 const roleAssignmentKind = "role-assignment"
 
 var (
-	_ resource.Resource                = (*roleAssignmentResource)(nil)
-	_ resource.ResourceWithConfigure   = (*roleAssignmentResource)(nil)
-	_ resource.ResourceWithImportState = (*roleAssignmentResource)(nil)
+	_ resource.Resource                   = (*roleAssignmentResource)(nil)
+	_ resource.ResourceWithConfigure      = (*roleAssignmentResource)(nil)
+	_ resource.ResourceWithImportState    = (*roleAssignmentResource)(nil)
+	_ resource.ResourceWithValidateConfig = (*roleAssignmentResource)(nil)
 )
 
 // roleAssignmentRetirement names what retires the resource.
@@ -43,6 +45,21 @@ type roleAssignmentResource struct {
 // xema_authorization_binding has shipped (XEMA-11966).
 func NewRoleAssignmentResource() resource.Resource {
 	return &roleAssignmentResource{}
+}
+
+// ValidateConfig refuses principal kind "service" at plan time: authorization-api
+// does not know it. A service principal is a subject with ref "service:<id>",
+// which only xema_authorization_binding carries.
+func (r *roleAssignmentResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var principalKind types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("principal").AtName("kind"), &principalKind)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if known(principalKind) && principalKind.ValueString() == "service" {
+		resp.Diagnostics.AddAttributeError(path.Root("principal").AtName("kind"), "Invalid principal kind",
+			fmt.Sprintf("principal.kind %q is not valid. Use xema_authorization_binding with principal = { kind = \"subject\", ref = \"service:<id>\" }.", principalKind.ValueString()))
+	}
 }
 
 // roleAssignmentPrincipalModel is the principal holding the role: `{ kind, ref }`.
@@ -97,7 +114,7 @@ func (r *roleAssignmentResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:    true,
-						Description: "Kind of principal, e.g. `service` or `user`; authorization-api refuses a kind it does not know.",
+						Description: "Kind of principal, e.g. `user`; `service` is not a valid kind. A service principal is `xema_authorization_binding` with `principal = { kind = \"subject\", ref = \"service:<principalId>\" }`.",
 					},
 					"ref": schema.StringAttribute{
 						Required:    true,

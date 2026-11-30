@@ -28,6 +28,16 @@ resource "xema_authorization_binding" "reviewers" {
   until           = "2030-01-01T00:00:00Z"
 }
 
+resource "xema_authorization_binding" "pipeline" {
+  definition_id = xema_role.reviewer.id
+
+  # A service principal is a subject whose ref is "service:<principalId>".
+  principal = {
+    kind = "subject"
+    ref  = "service:${xema_service_principal.pipeline.id}"
+  }
+}
+
 resource "xema_authorization_binding" "billing_reader" {
   target_kind = "capability"
   capability  = "billing.read"
@@ -47,7 +57,7 @@ resource "xema_authorization_binding" "billing_reader" {
 ### Required
 
 - `principal` (Attributes) The principal that holds the binding. A change replaces the binding.
-  - `kind` (String) `membership`, `team`, `subject` or `principal_set`.
+  - `kind` (String) `membership`, `team`, `subject` or `principal_set`. A service principal is `kind = "subject"` with `ref = "service:<principalId>"`.
   - `ref` (String) The principal's id.
 
 ### Optional

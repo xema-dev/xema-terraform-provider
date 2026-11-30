@@ -189,7 +189,7 @@ func TestRoleAndAssignmentAgainstTheControlPlaneWireShape(t *testing.T) {
 	null := tftypes.NewValue(tftypes.String, nil)
 
 	// xema_role with a pattern.
-	const declared = `{"clauses":[{"actions":["authorization:installation-consent.decide@1"],"where":{"env":"org"}}]}`
+	const declared = `{"clauses":[{"actions":"authorization:installation-consent.decide@1","where":{"env":"org"}}]}`
 	role := &roleResource{client: c}
 	var rsr resource.SchemaResponse
 	role.Schema(ctx, resource.SchemaRequest{}, &rsr)

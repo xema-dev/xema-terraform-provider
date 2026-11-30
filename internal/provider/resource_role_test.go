@@ -19,7 +19,7 @@ import (
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
 )
 
-const rolePatternJSON = `{"clauses":[{"actions":["authorization:installation-consent.decide@1"]}]}`
+const rolePatternJSON = `{"clauses":[{"actions":"authorization:installation-consent.decide@1"}]}`
 
 type roleServer struct {
 	*httptest.Server

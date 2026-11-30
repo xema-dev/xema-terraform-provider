@@ -134,7 +134,7 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:    true,
-						Description: "Kind of principal: `membership`, `team`, `subject` or `principal_set`.",
+						Description: "Kind of principal: `membership`, `team`, `subject` or `principal_set`. A service principal is `kind = \"subject\"` with `ref = \"service:<principalId>\"`.",
 					},
 					"ref": schema.StringAttribute{
 						Required:    true,
