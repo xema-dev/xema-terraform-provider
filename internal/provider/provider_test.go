@@ -56,38 +56,39 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 27 {
-		t.Fatalf("expected 27 resources, got %d", got)
+	if got := len(resources); got != 28 {
+		t.Fatalf("expected 28 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
-		"xema_project":               false,
-		"xema_provider":              false,
-		"xema_model_resolution_rule": false,
-		"xema_model_strategy":        false,
-		"xema_org_model_default":     false,
-		"xema_directory_binding":     false,
-		"xema_public_exposure":       false,
-		"xema_role":                  false,
-		"xema_role_assignment":       false,
-		"xema_authorization_binding": false,
-		"xema_guardrail":             false,
-		"xema_org":                   false,
-		"xema_deliverable_spec":      false,
-		"xema_biome_install":         false,
-		"xema_portal":                false,
-		"xema_agent":                 false,
-		"xema_service_principal":     false,
-		"xema_team":                  false,
-		"xema_environment":           false,
-		"xema_skill":                 false,
-		"xema_model":                 false,
-		"xema_space":                 false,
-		"xema_org_setting":           false,
-		"xema_credential_binding":    false,
-		"xema_credential_default":    false,
-		"xema_egress_destinations":   false,
-		"xema_connection":            false,
+		"xema_project":                      false,
+		"xema_provider":                     false,
+		"xema_model_resolution_rule":        false,
+		"xema_model_strategy":               false,
+		"xema_org_model_default":            false,
+		"xema_directory_binding":            false,
+		"xema_public_exposure":              false,
+		"xema_role":                         false,
+		"xema_role_assignment":              false,
+		"xema_authorization_binding":        false,
+		"xema_guardrail":                    false,
+		"xema_org":                          false,
+		"xema_deliverable_spec":             false,
+		"xema_biome_install":                false,
+		"xema_portal":                       false,
+		"xema_agent":                        false,
+		"xema_service_principal":            false,
+		"xema_team":                         false,
+		"xema_environment":                  false,
+		"xema_skill":                        false,
+		"xema_model":                        false,
+		"xema_space":                        false,
+		"xema_org_setting":                  false,
+		"xema_credential_binding":           false,
+		"xema_credential_default":           false,
+		"xema_egress_destinations":          false,
+		"xema_connection":                   false,
+		"xema_connector_credential_binding": false,
 	}
 	for _, factory := range resources {
 		var resp resource.MetadataResponse
@@ -125,8 +126,8 @@ func TestResourceSchemasValid(t *testing.T) {
 		}
 	}
 
-	if got := len(xp.DataSources(context.Background())); got != 27 {
-		t.Fatalf("expected 27 data sources, got %d", got)
+	if got := len(xp.DataSources(context.Background())); got != 28 {
+		t.Fatalf("expected 28 data sources, got %d", got)
 	}
 }
 
