@@ -51,7 +51,7 @@ func (d *connectorCredentialBindingDataSource) Schema(_ context.Context, _ datas
 	}
 	resp.Schema = schema.Schema{
 		Description: "Look up a live connector credential binding by the broker's binding id. Only the " +
-			"non-secret fields are returned; the secret is never returned. A revoked binding reads as absent.",
+			"non-secret fields are returned; the secret is never returned. Reading a revoked binding is refused.",
 		Attributes: map[string]schema.Attribute{
 			"id":                   schema.StringAttribute{Required: true, Description: "The credential broker's binding id."},
 			"scope_tier":           schema.StringAttribute{Computed: true, Description: "The scope tier; `org`."},
@@ -79,6 +79,12 @@ func (d *connectorCredentialBindingDataSource) Read(ctx context.Context, req dat
 	res, err := d.client.Read(ctx, credentialBindingKind, data.ID.ValueString())
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to read connector credential binding", err.Error())
+		return
+	}
+	// A revoked binding is refused: it is never handed out as a live credential.
+	if connectorBindingRevoked(res) {
+		resp.Diagnostics.AddError("Connector credential binding is revoked",
+			"Binding "+data.ID.ValueString()+" is revoked and cannot be used.")
 		return
 	}
 	// Reuse the resource's readback on a model that carries no secret: the
