@@ -246,3 +246,30 @@ func TestRoleAssignmentSchema(t *testing.T) {
 		t.Error("id must be Computed and not Optional")
 	}
 }
+
+func TestRoleAssignmentValidateConfigRefusesServiceKind(t *testing.T) {
+	ctx := context.Background()
+	r := &roleAssignmentResource{}
+	sch, obj := roleAssignmentSchema(t, r)
+	str := func(v any) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	for _, c := range []struct {
+		kind    any
+		wantErr bool
+	}{{"service", true}, {"user", false}, {nil, false}} {
+		attrs := map[string]tftypes.Value{}
+		for name, typ := range obj.AttributeTypes {
+			attrs[name] = tftypes.NewValue(typ, nil)
+		}
+		attrs["principal"] = tftypes.NewValue(obj.AttributeTypes["principal"], map[string]tftypes.Value{
+			"kind": str(c.kind), "ref": str("p1"),
+		})
+		resp := resource.ValidateConfigResponse{}
+		r.ValidateConfig(ctx, resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: sch, Raw: tftypes.NewValue(obj, attrs)}}, &resp)
+		if resp.Diagnostics.HasError() != c.wantErr {
+			t.Errorf("kind %v: errors = %v, want error %v", c.kind, resp.Diagnostics, c.wantErr)
+		}
+		if c.wantErr && !strings.Contains(resp.Diagnostics[0].Detail(), "xema_authorization_binding") {
+			t.Errorf("diagnostic does not name the replacement: %v", resp.Diagnostics)
+		}
+	}
+}

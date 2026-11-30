@@ -132,8 +132,18 @@ type APIError struct {
 	body      string
 }
 
+// maxErrorBodyEcho bounds the raw body appended to an error with a code but no message.
+const maxErrorBodyEcho = 500
+
 func (e *APIError) Error() string {
 	if e.Code != "" || e.Message != "" {
+		if e.Message == "" && e.body != "" {
+			body := e.body
+			if len(body) > maxErrorBodyEcho {
+				body = body[:maxErrorBodyEcho] + "..."
+			}
+			return fmt.Sprintf("control-plane responded %d: %s %s", e.Status, e.Code, body)
+		}
 		return fmt.Sprintf("control-plane responded %d: %s %s", e.Status, e.Code, e.Message)
 	}
 	return fmt.Sprintf("control-plane responded %d: %s", e.Status, e.body)

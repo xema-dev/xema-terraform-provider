@@ -9,6 +9,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -254,5 +255,20 @@ func TestRotateServicePrincipalCredentialSurfacesTypedError(t *testing.T) {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) || apiErr.Code != "SERVICE_PRINCIPAL_SECRET_NOT_DELIVERED" {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestAPIErrorEchoesBodyWhenMessageEmpty(t *testing.T) {
+	e := &APIError{Status: 422, Code: "VALIDATION_FAILED", body: `{"code":"VALIDATION_FAILED","detail":"bad actions"}`}
+	if got := e.Error(); !strings.Contains(got, "VALIDATION_FAILED") || !strings.Contains(got, `"detail":"bad actions"`) {
+		t.Errorf("error = %q, want code and raw body", got)
+	}
+	long := &APIError{Status: 422, Code: "X", body: strings.Repeat("a", 2000)}
+	if got := long.Error(); len(got) > 600 {
+		t.Errorf("error length = %d, want the body bounded", len(got))
+	}
+	withMessage := &APIError{Status: 422, Code: "X", Message: "no good", body: "raw"}
+	if got := withMessage.Error(); strings.Contains(got, "raw") || !strings.Contains(got, "no good") {
+		t.Errorf("error = %q, want the message and not the body", got)
 	}
 }

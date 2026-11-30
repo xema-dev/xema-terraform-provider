@@ -7,6 +7,7 @@
   `deny`, `ask`, `cap`, `require`; `applies` takes `actions`, `principals`, `subject_kind` and
   `environment_ref`. A change of `scope_ref`, `effect` or `applies` replaces the guardrail;
   `parameters` and `until` change in place. Only guardrails the organization set are managed.
+- XEMA-12128: `xema_role_assignment` refuses `principal.kind = "service"` at plan time (use `xema_authorization_binding` with `kind = "subject"`, `ref = "service:<principalId>"`); docs name the service-principal form; a control-plane error with a code but no message now shows the raw response body.
 - XEMA-11966: new `xema_authorization_binding` resource and data source: a role or a
   capability bound to a principal, with `scope_ref`, `environment_ref`, `until`, `where`
   and `except`. Every field replaces the binding (it has no update, so a replace leaves a
