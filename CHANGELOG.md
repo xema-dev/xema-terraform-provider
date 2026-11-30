@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- XEMA-12327: new `xema_standing_grant` resource (create, read, revoke on destroy, import by grant id) over the authorization-api org-admin grant routes (`orgAdmin.grant.createStanding`, `orgAdmin.grant.revoke`), and new `xema_service_consent` resource (lend and revoke an org administrator's consent right to a service principal, `serviceConsent.lend` and `serviceConsent.revoke`; the API has no read). Both go through the new optional provider attribute `api_base_url` (env `XEMA_API_BASE_URL`), the gateway base URL joined as the `xema` CLI joins it, and refuse without it. The API's refusal (a service or delegation token, a missing capability) is shown as sent.
 - XEMA-12139: new `xema_connector_credential_binding` resource: a credential binding for a connector (`connector`, `credential_kind`, `credential_fields`, write-only `secret_fields` with `secret_version`), so `xema_connection` can be created from Terraform alone. The accepted kinds and keys come from the connector's declared schema (the server's 422); the provider hard-codes none. A change of `secret_version` rotates in place with the same id. Needs the control-plane release with connection-kind bindings (XEMA-12140).
 - XEMA-11489: new `xema_guardrail` resource and data source over the control-plane `guardrail`
   kind. A boundary is `effect = "cap"` (no separate boundary resource). `effect` is one of

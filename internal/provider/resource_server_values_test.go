@@ -45,6 +45,8 @@ var notServerFilled = map[string]string{
 	"xema_connector_credential_binding.allowed_capabilities": "the author's capabilities: the server stores what it is given, else nothing",
 	"xema_credential_default.project_id":                     "the author's project: the server stores what it is given, else nothing",
 	"xema_egress_destinations.grants":                        "the author's grants: the server stores what it is given, else nothing",
+	"xema_standing_grant.where":                              "the author's scope: the API's admitted form is kept in where_normalized, so the declared form is kept",
+	"xema_standing_grant.credential_binding_id":              "the author's pointer: the API stores what it is given, else nothing",
 	"xema_portal.subdomain":                                  "retired: the control plane refuses a declaration carrying it",
 	"xema_model_resolution_rule.target_temperature":          "the rule's author sets it: the server stores what it is given, else null, and fills no default",
 	"xema_model_resolution_rule.target_reasoning_effort":     "the rule's author sets it: the server stores what it is given, else null, and fills no default",
@@ -94,6 +96,8 @@ func TestIdentityAttributesPlanAReplacement(t *testing.T) {
 		"xema_org_setting":           {"key"},
 		"xema_credential_binding":    {"scope_tier", "project_id", "auth_type"},
 		"xema_credential_default":    {"scope_tier", "project_id"},
+		"xema_standing_grant":        {"subject_kind", "subject_ref", "capability", "environment", "credential_binding_id"},
+		"xema_service_consent":       {"principal"},
 	}
 	schemas := resourceSchemas(t)
 	for typeName, names := range identity {
