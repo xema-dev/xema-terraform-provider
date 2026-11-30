@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -257,8 +258,84 @@ func TestProviderAPIBaseURLReachesTheStandingGrant(t *testing.T) {
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("resource configure: %v", resp.Diagnostics)
 	}
-	g, err := r.client.FindGrant(context.Background(), grantID)
+	g, err := r.client.FindGrant(context.Background(), grantID, client.GrantFilter{})
 	if err != nil || g == nil || g.SubjectRef != "sp-1" {
 		t.Fatalf("grant = %+v, err = %v", g, err)
+	}
+}
+
+func deleteStandingGrant(t *testing.T, r *standingGrantResource) resource.DeleteResponse {
+	t.Helper()
+	sch := schemaOf(t, r)
+	st := stateFrom(t, sch, standingGrantModel{
+		ID: types.StringValue(grantID), SubjectKind: types.StringValue("service_principal"), SubjectRef: types.StringValue("sp-1"),
+		Capability: types.StringValue("biome:install@1"), Environment: types.StringValue("production"), Reason: types.StringNull(),
+		Where: jsontypes.NewNormalizedNull(), WhereNormalized: jsontypes.NewNormalizedNull(), CredentialBindingID: types.StringNull(),
+	})
+	resp := resource.DeleteResponse{State: st}
+	r.Delete(context.Background(), resource.DeleteRequest{State: st}, &resp)
+	return resp
+}
+
+// A 404 from revoke is done only once the list confirms the grant is gone.
+func TestStandingGrantRevoke404NeedsTheListToConfirm(t *testing.T) {
+	cases := map[string]struct {
+		listStatus int
+		listed     bool
+		wantErr    bool
+	}{
+		"gone":                  {http.StatusOK, false, false},
+		"still listed":          {http.StatusOK, true, true},
+		"list also answers 404": {http.StatusNotFound, false, true},
+		"list fails":            {http.StatusBadGateway, false, true},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			srv := newFakeKindServer(t, func(c seenCall, w http.ResponseWriter) {
+				if c.Method == http.MethodPost {
+					w.WriteHeader(http.StatusNotFound)
+					_, _ = w.Write([]byte(`Cannot POST`))
+					return
+				}
+				if tc.listStatus != http.StatusOK {
+					w.WriteHeader(tc.listStatus)
+					return
+				}
+				items := []any{}
+				if tc.listed {
+					items = append(items, map[string]any{"id": grantID})
+				}
+				writeData(w, items)
+			})
+			resp := deleteStandingGrant(t, newStandingGrantResource(srv, srv.URL))
+			if resp.Diagnostics.HasError() != tc.wantErr {
+				t.Fatalf("error = %v, want %v: %v", resp.Diagnostics.HasError(), tc.wantErr, resp.Diagnostics)
+			}
+			if tc.wantErr && resp.State.Raw.IsNull() {
+				t.Error("a failed destroy must keep the resource in state")
+			}
+		})
+	}
+}
+
+// The list is narrowed by the identity fields state holds.
+func TestStandingGrantReadNarrowsTheList(t *testing.T) {
+	var raw string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw = r.URL.RawQuery
+		writeData(w, []any{map[string]any{"id": grantID, "subjectKind": "service_principal", "subjectRef": "sp-1",
+			"capability": "biome:install@1", "environment": "production"}})
+	}))
+	t.Cleanup(srv.Close)
+	r := &standingGrantResource{client: client.New("http://control-plane.invalid", "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	g, err := r.client.FindGrant(context.Background(), grantID, client.GrantFilter{
+		SubjectKind: "service_principal", SubjectRef: "sp-1", Capability: "biome:install@1", Environment: "production"})
+	if err != nil || g == nil {
+		t.Fatalf("grant = %+v, err = %v", g, err)
+	}
+	for _, want := range []string{"subjectKind=service_principal", "subjectRef=sp-1", "capability=biome%3Ainstall%401", "environment=production", "limit=200"} {
+		if !strings.Contains(raw, want) {
+			t.Errorf("query %q lacks %q", raw, want)
+		}
 	}
 }

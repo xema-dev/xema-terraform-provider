@@ -5,6 +5,8 @@ package provider
 
 import (
 	"context"
+	"errors"
+	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -122,14 +124,24 @@ func (r *serviceConsentResource) Update(_ context.Context, _ resource.UpdateRequ
 		"A lend has no field to change; a different principal replaces the resource.")
 }
 
-// Delete revokes the lend. The API answers 404 SERVICE_CONSENT_NOT_LENT when none stands: that is done.
+// serviceConsentNotLent is the code of the 404 the API answers when no lend stands.
+const serviceConsentNotLent = "SERVICE_CONSENT_NOT_LENT"
+
+// Delete revokes the lend. Only the API's own 404 SERVICE_CONSENT_NOT_LENT means
+// none stands and is done; any other 404 (a wrong route, a gateway) is an error.
 func (r *serviceConsentResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state serviceConsentModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.RevokeServiceConsent(ctx, state.Principal.ValueString()); err != nil && !client.IsNotFound(err) {
-		addGatewayError(&resp.Diagnostics, err, "Failed to revoke service consent")
+	err := r.client.RevokeServiceConsent(ctx, state.Principal.ValueString())
+	if err == nil {
+		return
 	}
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound && apiErr.Code == serviceConsentNotLent {
+		return
+	}
+	addGatewayError(&resp.Diagnostics, err, "Failed to revoke service consent")
 }

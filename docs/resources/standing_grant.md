@@ -52,6 +52,6 @@ change for it.
 ## Notes
 
 - A grant has no field to change: any change replaces it (revoke, then create).
-- Destroy revokes the grant. A grant already revoked or gone leaves state on the next refresh.
+- Destroy revokes the grant. If the revoke answers 404, the destroy succeeds only when the grant list confirms the grant is gone; otherwise it is an error and the resource stays in state. A grant revoked elsewhere leaves state on the next refresh.
 - The provider checks no credential kind: the API refuses a service or delegation token, a missing capability or a
   grant above the caller's authority, and the error shows its status, code and message.

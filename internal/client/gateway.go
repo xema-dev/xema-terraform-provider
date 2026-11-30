@@ -50,7 +50,12 @@ func (c *Client) doService(ctx context.Context, method, service, path string, bo
 	if err != nil {
 		return err
 	}
-	return c.doURL(ctx, method, u, body, out)
+	err = c.doURL(ctx, method, u, body, out)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		apiErr.Service = service
+	}
+	return err
 }
 
 // StandingGrant is a capability grant as the authorization-api answers it.
@@ -81,12 +86,35 @@ func (c *Client) CreateStandingGrant(ctx context.Context, body map[string]any) (
 	return &g, nil
 }
 
-// FindGrant lists the org's live grants (GET /bff/org-admin/grants) and returns
-// the one with id, or nil when there is none or it is revoked.
-func (c *Client) FindGrant(ctx context.Context, id string) (*StandingGrant, error) {
+// GrantFilter narrows the grant list by the list DTO's own filters
+// (subjectKind, subjectRef, capability, environment); an empty field is not
+// sent. A grant's identity fields never change, so a filter from state keeps
+// the match on one short page and no row shifts between pages.
+type GrantFilter struct {
+	SubjectKind, SubjectRef, Capability, Environment string
+}
+
+func (f GrantFilter) query(limit, offset int) string {
+	q := neturl.Values{}
+	for k, v := range map[string]string{
+		"subjectKind": f.SubjectKind, "subjectRef": f.SubjectRef,
+		"capability": f.Capability, "environment": f.Environment,
+	} {
+		if v != "" {
+			q.Set(k, v)
+		}
+	}
+	q.Set("limit", strconv.Itoa(limit))
+	q.Set("offset", strconv.Itoa(offset))
+	return "?" + q.Encode()
+}
+
+// FindGrant lists the org's live grants (GET /bff/org-admin/grants) narrowed by
+// filter and returns the one with id, or nil when there is none or it is revoked.
+func (c *Client) FindGrant(ctx context.Context, id string, filter GrantFilter) (*StandingGrant, error) {
 	for offset := 0; ; {
 		var page []StandingGrant
-		q := "?limit=" + strconv.Itoa(grantListPageSize) + "&offset=" + strconv.Itoa(offset)
+		q := filter.query(grantListPageSize, offset)
 		if err := c.doService(ctx, http.MethodGet, serviceAuthorizationAPI, "/bff/org-admin/grants"+q, nil, &page); err != nil {
 			return nil, err
 		}

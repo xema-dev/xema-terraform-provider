@@ -132,24 +132,31 @@ type APIError struct {
 	// BindingID is the live binding an authorization-binding create refused to
 	// adopt (409 AUTHORIZATION_BINDING_ALREADY_EXISTS); empty otherwise.
 	BindingID string `json:"bindingId"`
-	body      string
+	// Service is the gateway service the request went to (`authorization-api`);
+	// empty for a control-plane call.
+	Service string `json:"-"`
+	body    string
 }
 
 // maxErrorBodyEcho bounds the raw body appended to an error with a code but no message.
 const maxErrorBodyEcho = 500
 
 func (e *APIError) Error() string {
+	who := "control-plane"
+	if e.Service != "" {
+		who = e.Service
+	}
 	if e.Code != "" || e.Message != "" {
 		if e.Message == "" && e.body != "" {
 			body := e.body
 			if len(body) > maxErrorBodyEcho {
 				body = body[:maxErrorBodyEcho] + "..."
 			}
-			return fmt.Sprintf("control-plane responded %d: %s %s", e.Status, e.Code, body)
+			return fmt.Sprintf("%s responded %d: %s %s", who, e.Status, e.Code, body)
 		}
-		return fmt.Sprintf("control-plane responded %d: %s %s", e.Status, e.Code, e.Message)
+		return fmt.Sprintf("%s responded %d: %s %s", who, e.Status, e.Code, e.Message)
 	}
-	return fmt.Sprintf("control-plane responded %d: %s", e.Status, e.body)
+	return fmt.Sprintf("%s responded %d: %s", who, e.Status, e.body)
 }
 
 func (c *Client) url(kind, id string) string {

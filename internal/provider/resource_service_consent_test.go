@@ -136,3 +136,30 @@ func TestServiceConsentNeedsTheAPIBaseURL(t *testing.T) {
 		t.Errorf("detail = %q", d)
 	}
 }
+
+// Only the API's own SERVICE_CONSENT_NOT_LENT 404 is done: any other 404 is an
+// error and the resource stays in state.
+func TestServiceConsentRevokeOther404IsAnError(t *testing.T) {
+	for name, body := range map[string]string{
+		"plain body": `Cannot DELETE /biome-host-api/orgs/org-1/service-consents/sp-ci`,
+		"other code": `{"code":"ORG_NOT_FOUND","message":"no such org"}`,
+		"empty body": ``,
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(body))
+			})
+			r := newServiceConsentResource(srv)
+			st := stateFrom(t, schemaOf(t, r), consentModel(true))
+			del := resource.DeleteResponse{State: st}
+			r.Delete(context.Background(), resource.DeleteRequest{State: st}, &del)
+			if !del.Diagnostics.HasError() {
+				t.Fatal("a 404 that is not SERVICE_CONSENT_NOT_LENT must be an error")
+			}
+			if del.State.Raw.IsNull() {
+				t.Error("the resource must stay in state")
+			}
+		})
+	}
+}

@@ -33,5 +33,5 @@ resource "xema_service_consent" "ci" {
 
 - The API has no read for a lend, so the provider keeps the state the lend answered with and does not detect a
   revocation made elsewhere.
-- Destroy revokes the lend; a 404 (none lent) is a successful destroy.
+- Destroy revokes the lend; only the API's `SERVICE_CONSENT_NOT_LENT` 404 (none lent) is a successful destroy; any other 404 is an error and the resource stays in state.
 - There is no import and no data source: the API offers no read.

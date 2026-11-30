@@ -143,6 +143,15 @@ func (m standingGrantModel) body(reason string) (map[string]any, error) {
 	return body, nil
 }
 
+// filter narrows the grant list by the identity fields state holds (none after
+// an import, before the first read).
+func (m standingGrantModel) filter() client.GrantFilter {
+	return client.GrantFilter{
+		SubjectKind: optString(m.SubjectKind), SubjectRef: optString(m.SubjectRef),
+		Capability: optString(m.Capability), Environment: optString(m.Environment),
+	}
+}
+
 // applyReadback sets the model from the grant. `where` follows the same rule as
 // xema_authorization_binding (see its applyReadback): the API stores the
 // admitted form, so `where` stays as declared while the API's form is unchanged
@@ -198,7 +207,7 @@ func (r *standingGrantResource) Read(ctx context.Context, req resource.ReadReque
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	g, err := r.client.FindGrant(ctx, state.ID.ValueString())
+	g, err := r.client.FindGrant(ctx, state.ID.ValueString(), state.filter())
 	if err != nil {
 		addGatewayError(&resp.Diagnostics, err, "Failed to read standing grant")
 		return
@@ -217,15 +226,31 @@ func (r *standingGrantResource) Update(_ context.Context, _ resource.UpdateReque
 		"A grant has no field to change; a different subject, capability, environment, scope or credential binding replaces the resource.")
 }
 
-// Delete revokes the grant. One that is already gone or revoked is done.
+// Delete revokes the grant. A 404 is done only once the list confirms the grant
+// is gone: a 404 from anywhere else (a wrong route, a gateway) must not drop
+// authority from state while the grant stands.
 func (r *standingGrantResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state standingGrantModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.RevokeGrant(ctx, state.ID.ValueString()); err != nil && !client.IsNotFound(err) {
-		addGatewayError(&resp.Diagnostics, err, fmt.Sprintf("Failed to revoke standing grant %s", state.ID.ValueString()))
+	id := state.ID.ValueString()
+	err := r.client.RevokeGrant(ctx, id)
+	if err == nil {
+		return
+	}
+	if !client.IsNotFound(err) {
+		addGatewayError(&resp.Diagnostics, err, fmt.Sprintf("Failed to revoke standing grant %s", id))
+		return
+	}
+	g, listErr := r.client.FindGrant(ctx, id, state.filter())
+	if listErr != nil {
+		addGatewayError(&resp.Diagnostics, listErr, fmt.Sprintf("Revoke of standing grant %s answered 404 and the list could not confirm it is gone", id))
+		return
+	}
+	if g != nil {
+		addGatewayError(&resp.Diagnostics, err, fmt.Sprintf("Failed to revoke standing grant %s (404, but it is still listed)", id))
 	}
 }
 

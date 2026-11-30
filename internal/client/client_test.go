@@ -272,3 +272,14 @@ func TestAPIErrorEchoesBodyWhenMessageEmpty(t *testing.T) {
 		t.Errorf("error = %q, want the message and not the body", got)
 	}
 }
+
+func TestAPIErrorNamesTheService(t *testing.T) {
+	cp := &APIError{Status: 404, Code: "X", Message: "m"}
+	if got := cp.Error(); got != "control-plane responded 404: X m" {
+		t.Errorf("control plane: %q", got)
+	}
+	svc := &APIError{Status: 403, Code: "Y", Message: "n", Service: "biome-host-api"}
+	if got := svc.Error(); got != "biome-host-api responded 403: Y n" {
+		t.Errorf("service: %q", got)
+	}
+}
