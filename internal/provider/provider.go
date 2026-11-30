@@ -130,6 +130,7 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewPublicExposureResource,
 		NewOrgSettingResource,
 		NewCredentialBindingResource,
+		NewConnectorCredentialBindingResource,
 		NewCredentialDefaultResource,
 		NewEgressDestinationsResource,
 		NewConnectionResource,

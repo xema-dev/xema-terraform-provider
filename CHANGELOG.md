@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- XEMA-12139: new `xema_connector_credential_binding` resource: a credential binding for a connector (`connector`, `credential_kind`, `credential_fields`, write-only `secret_fields` with `secret_version`), so `xema_connection` can be created from Terraform alone. The accepted kinds and keys come from the connector's declared schema (the server's 422); the provider hard-codes none. A change of `secret_version` rotates in place with the same id. Needs the control-plane release with connection-kind bindings (XEMA-12140).
 - XEMA-11489: new `xema_guardrail` resource and data source over the control-plane `guardrail`
   kind. A boundary is `effect = "cap"` (no separate boundary resource). `effect` is one of
   `deny`, `ask`, `cap`, `require`; `applies` takes `actions`, `principals`, `subject_kind` and
