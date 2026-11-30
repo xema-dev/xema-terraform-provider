@@ -329,13 +329,48 @@ func TestStandingGrantReadNarrowsTheList(t *testing.T) {
 	t.Cleanup(srv.Close)
 	r := &standingGrantResource{client: client.New("http://control-plane.invalid", "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
 	g, err := r.client.FindGrant(context.Background(), grantID, client.GrantFilter{
-		SubjectKind: "service_principal", SubjectRef: "sp-1", Capability: "biome:install@1", Environment: "production"})
+		SubjectKind: "service_principal", SubjectRef: "sp-1", Capability: "biome:install@1"})
 	if err != nil || g == nil {
 		t.Fatalf("grant = %+v, err = %v", g, err)
 	}
-	for _, want := range []string{"subjectKind=service_principal", "subjectRef=sp-1", "capability=biome%3Ainstall%401", "environment=production", "limit=200"} {
+	for _, want := range []string{"subjectKind=service_principal", "subjectRef=sp-1", "capability=biome%3Ainstall%401", "limit=200"} {
 		if !strings.Contains(raw, want) {
 			t.Errorf("query %q lacks %q", raw, want)
 		}
+	}
+	if strings.Contains(raw, "environment") {
+		t.Errorf("query %q must not filter on the environment", raw)
+	}
+}
+
+// A grant moved to another environment is still the same grant: state holds
+// production, the list answers the id only when no environment is sent, and read
+// keeps the resource and takes the new environment.
+func TestStandingGrantReadFollowsAnEnvironmentChange(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Has("environment") {
+			writeData(w, []any{})
+			return
+		}
+		writeData(w, []any{map[string]any{"id": grantID, "subjectKind": "service_principal", "subjectRef": "sp-1",
+			"capability": "biome:install@1", "environment": "staging"}})
+	}))
+	t.Cleanup(srv.Close)
+	r := &standingGrantResource{client: client.New("http://control-plane.invalid", "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	st := stateFrom(t, schemaOf(t, r), standingGrantPlan(grantWhere))
+	var m standingGrantModel
+	st.Get(context.Background(), &m)
+	m.ID = types.StringValue(grantID)
+	m.WhereNormalized = m.Where
+	st = stateFrom(t, schemaOf(t, r), m)
+	resp := resource.ReadResponse{State: st}
+	r.Read(context.Background(), resource.ReadRequest{State: st}, &resp)
+	if resp.Diagnostics.HasError() || resp.State.Raw.IsNull() {
+		t.Fatalf("read: %v", resp.Diagnostics)
+	}
+	var got standingGrantModel
+	resp.State.Get(context.Background(), &got)
+	if got.Environment.ValueString() != "staging" {
+		t.Errorf("environment = %q, want staging", got.Environment.ValueString())
 	}
 }

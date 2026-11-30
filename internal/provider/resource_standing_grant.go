@@ -143,12 +143,12 @@ func (m standingGrantModel) body(reason string) (map[string]any, error) {
 	return body, nil
 }
 
-// filter narrows the grant list by the identity fields state holds (none after
+// filter narrows the grant list by the identity fields state holds (never the environment, which an update can move) (none after
 // an import, before the first read).
 func (m standingGrantModel) filter() client.GrantFilter {
 	return client.GrantFilter{
 		SubjectKind: optString(m.SubjectKind), SubjectRef: optString(m.SubjectRef),
-		Capability: optString(m.Capability), Environment: optString(m.Environment),
+		Capability: optString(m.Capability),
 	}
 }
 

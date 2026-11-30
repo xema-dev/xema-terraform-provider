@@ -87,18 +87,20 @@ func (c *Client) CreateStandingGrant(ctx context.Context, body map[string]any) (
 }
 
 // GrantFilter narrows the grant list by the list DTO's own filters
-// (subjectKind, subjectRef, capability, environment); an empty field is not
-// sent. A grant's identity fields never change, so a filter from state keeps
-// the match on one short page and no row shifts between pages.
+// (subjectKind, subjectRef, capability); an empty field is not sent. UpdateGrantDto
+// cannot change those three, so a filter from state keeps the match on one short
+// page and no row shifts between pages. The environment is not a filter: an
+// administrator can move a grant to another environment (UpdateGrantDto.environment),
+// and a filter on the old one would report a live grant as gone.
 type GrantFilter struct {
-	SubjectKind, SubjectRef, Capability, Environment string
+	SubjectKind, SubjectRef, Capability string
 }
 
 func (f GrantFilter) query(limit, offset int) string {
 	q := neturl.Values{}
 	for k, v := range map[string]string{
 		"subjectKind": f.SubjectKind, "subjectRef": f.SubjectRef,
-		"capability": f.Capability, "environment": f.Environment,
+		"capability": f.Capability,
 	} {
 		if v != "" {
 			q.Set(k, v)
