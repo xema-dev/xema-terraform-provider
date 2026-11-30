@@ -21,9 +21,9 @@ func connectorBindingModel(version string) connectorCredentialBindingModel {
 	return connectorCredentialBindingModel{
 		ID:                  types.StringValue("cb-9"),
 		ScopeTier:           types.StringValue("org"),
-		Connector:           types.StringValue("novacura-flow"),
+		Connector:           types.StringValue("example-erp"),
 		CredentialKind:      types.StringValue("basic"),
-		CredentialFields:    types.MapValueMust(types.StringType, map[string]attr.Value{"username": types.StringValue("svc-aura")}),
+		CredentialFields:    types.MapValueMust(types.StringType, map[string]attr.Value{"username": types.StringValue("svc-xema")}),
 		SecretFields:        types.MapNull(types.StringType),
 		SecretVersion:       types.StringValue(version),
 		AllowedCapabilities: types.ListNull(types.StringType),
@@ -65,11 +65,11 @@ func TestConnectorCredentialBindingSpecSendsTheSecretOnlyWhenAsked(t *testing.T)
 		t.Errorf("secretFields = %v", with["secretFields"])
 	}
 	for _, spec := range []map[string]any{without, with} {
-		if spec["bindingKind"] != "connection" || spec["connector"] != "novacura-flow" ||
+		if spec["bindingKind"] != "connection" || spec["connector"] != "example-erp" ||
 			spec["credentialKind"] != "basic" || spec["scopeTier"] != "org" {
 			t.Errorf("identity fields = %v", spec)
 		}
-		if f, _ := spec["credentialFields"].(map[string]any); f["username"] != "svc-aura" {
+		if f, _ := spec["credentialFields"].(map[string]any); f["username"] != "svc-xema" {
 			t.Errorf("credentialFields = %v", spec["credentialFields"])
 		}
 		if _, ok := spec["allowedActions"]; ok {
@@ -83,8 +83,8 @@ func TestConnectorCredentialBindingReadbackNeverSetsASecret(t *testing.T) {
 	m.applyReadback(&client.Resource{
 		PhysicalID: "cb-9",
 		Spec: map[string]any{
-			"scopeTier": "org", "connector": "novacura-flow", "credentialKind": "basic",
-			"credentialFields":    map[string]any{"username": "svc-aura"},
+			"scopeTier": "org", "connector": "example-erp", "credentialKind": "basic",
+			"credentialFields":    map[string]any{"username": "svc-xema"},
 			"allowedCapabilities": []any{"connector.call"},
 			// A misbehaving server echoing a secret must not reach the model.
 			"secretFields": map[string]any{"password": "leak"},
@@ -100,7 +100,7 @@ func TestConnectorCredentialBindingReadbackNeverSetsASecret(t *testing.T) {
 	if m.Version.ValueInt64() != 3 || len(m.AllowedCapabilities.Elements()) != 1 {
 		t.Errorf("read-back = %+v", m)
 	}
-	if m.CredentialFields.Elements()["username"].(types.String).ValueString() != "svc-aura" {
+	if m.CredentialFields.Elements()["username"].(types.String).ValueString() != "svc-xema" {
 		t.Errorf("credential_fields = %v", m.CredentialFields)
 	}
 }
@@ -122,8 +122,8 @@ func connectorBindingServer(t *testing.T) *fakeKindServer {
 		writeData(w, map[string]any{
 			"kind": "credential-binding", "physicalId": "cb-9",
 			"spec": map[string]any{
-				"scopeTier": "org", "connector": "novacura-flow", "credentialKind": "basic",
-				"credentialFields": map[string]any{"username": "svc-aura"},
+				"scopeTier": "org", "connector": "example-erp", "credentialKind": "basic",
+				"credentialFields": map[string]any{"username": "svc-xema"},
 			},
 			"status": map[string]any{"version": version},
 		})
@@ -211,6 +211,42 @@ func TestConnectorCredentialBindingCreateReadRotate(t *testing.T) {
 	}
 }
 
+// A changed secret_version with no secret refuses: it would record a rotation
+// that never happened, leaving the old secret live.
+func TestConnectorCredentialBindingRotateWithoutSecretRefuses(t *testing.T) {
+	ctx := context.Background()
+	for name, fields := range map[string]types.Map{
+		"null":  types.MapNull(types.StringType),
+		"empty": types.MapValueMust(types.StringType, map[string]attr.Value{}),
+	} {
+		t.Run(name, func(t *testing.T) {
+			srv := connectorBindingServer(t)
+			r := &connectorCredentialBindingResource{client: client.New(srv.URL, "org-1", "tok", srv.Client())}
+			sch := schemaOf(t, r)
+			state := stateFrom(t, sch, connectorBindingModel("v1"))
+			cfg := connectorBindingModel("v2")
+			cfg.SecretFields = fields
+			resp := resource.UpdateResponse{State: state}
+			r.Update(ctx, resource.UpdateRequest{
+				Config: tfsdk.Config{Schema: sch, Raw: stateFrom(t, sch, cfg).Raw},
+				Plan:   tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, connectorBindingModel("v2")).Raw},
+				State:  state,
+			}, &resp)
+			if !resp.Diagnostics.HasError() {
+				t.Fatal("a rotation without secret_fields must refuse")
+			}
+			if puts := srv.called(http.MethodPut); len(puts) != 0 {
+				t.Errorf("updates = %d, want 0", len(puts))
+			}
+			var got connectorCredentialBindingModel
+			resp.State.Get(ctx, &got)
+			if got.SecretVersion.ValueString() != "v1" {
+				t.Errorf("secret_version = %q, want v1", got.SecretVersion.ValueString())
+			}
+		})
+	}
+}
+
 func TestConnectorCredentialBindingReadRemovesGoneAndRevoked(t *testing.T) {
 	ctx := context.Background()
 	gone := true
@@ -238,7 +274,7 @@ func TestConnectorCredentialBindingReadRemovesGoneAndRevoked(t *testing.T) {
 func TestConnectorCredentialBindingRefusalSurfacesTheServerBody(t *testing.T) {
 	ctx := context.Background()
 	srv := newFakeKindServer(t, func(c seenCall, w http.ResponseWriter) {
-		writeAPIError(w, http.StatusUnprocessableEntity, "RESOURCE_SPEC_INVALID", "credential kind \"oauth\" is not declared by novacura-flow; declared: basic")
+		writeAPIError(w, http.StatusUnprocessableEntity, "RESOURCE_SPEC_INVALID", "credential kind \"oauth\" is not declared by example-erp; declared: basic")
 	})
 	r := &connectorCredentialBindingResource{client: client.New(srv.URL, "org-1", "tok", srv.Client())}
 	sch := schemaOf(t, r)

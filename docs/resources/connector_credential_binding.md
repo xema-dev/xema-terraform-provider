@@ -8,41 +8,41 @@ secret. Model-provider keys use `xema_credential_binding` instead.
 ## Example
 
 ```terraform
-variable "novacura_password" {
+variable "erp_password" {
   type      = string
   sensitive = true
 }
 
-resource "xema_connector_credential_binding" "novacura" {
-  connector       = "novacura-flow"
+resource "xema_connector_credential_binding" "erp" {
+  connector       = "example-erp"
   credential_kind = "basic"
 
   credential_fields = {
-    username = "svc-aura"
+    username = "svc-xema"
   }
 
-  secret_fields  = { password = var.novacura_password } # sensitive, write-only (Terraform 1.11+)
+  secret_fields  = { password = var.erp_password } # sensitive, write-only (Terraform 1.11+)
   secret_version = "2026-11"                            # change together with secret_fields to rotate
 }
 
-resource "xema_connection" "novacura" {
-  provider_slug         = "novacura-flow"
-  name                  = "novacura"
+resource "xema_connection" "erp" {
+  provider_slug         = "example-erp"
+  name                  = "erp"
   scope_tier            = "org"
   credential_kind       = "basic"
   endpoint              = "https://flow.example.test"
-  credential_binding_id = xema_connector_credential_binding.novacura.id
+  credential_binding_id = xema_connector_credential_binding.erp.id
 }
 
 # Import by the credential broker's binding id:
-#   terraform import xema_connector_credential_binding.novacura <binding-id>
+#   terraform import xema_connector_credential_binding.erp <binding-id>
 ```
 
 ## Schema
 
 ### Required
 
-- `connector` (String) The connector slug, for example `novacura-flow`. A change replaces the binding.
+- `connector` (String) The connector slug, for example `example-erp`. A change replaces the binding.
 - `credential_kind` (String) The credential kind the connector declares, for example `basic`. A change replaces the binding.
 
 ### Optional
@@ -65,7 +65,7 @@ resource "xema_connection" "novacura" {
 Import by the broker's binding id:
 
 ```shell
-terraform import xema_connector_credential_binding.novacura <binding-id>
+terraform import xema_connector_credential_binding.erp <binding-id>
 ```
 
 ## Notes
@@ -74,7 +74,9 @@ terraform import xema_connector_credential_binding.novacura <binding-id>
   set the connection's `credential_kind` to the binding's `credential_kind`.
 - `secret_fields` is sent on create and only when `secret_version` changes. Changing `secret_fields` alone never
   rotates the secret, and an ordinary re-apply never rotates. A rotation keeps the binding id, so the connection keeps
-  its `credential_binding_id`. An imported binding has no secret in the configuration until you rotate it.
+  its `credential_binding_id`. Changing `secret_version` without `secret_fields` is refused, so a rotation is never
+  recorded without a secret.
+- An imported binding has no `secret_version` in state, so the first apply that sets one rotates the secret.
 - The provider validates no kind or key: an unknown connector, an undeclared kind or a wrong key is refused by the
   server (422), and the error shows its code and message.
 - `credential_fields` and the allow-lists update in place; scope tier, connector and credential kind replace.

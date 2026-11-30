@@ -92,7 +92,7 @@ func (r *connectorCredentialBindingResource) Schema(_ context.Context, _ resourc
 			},
 			"connector": schema.StringAttribute{
 				Required:      true,
-				Description:   "The connector slug, for example `novacura-flow`. A change replaces the binding.",
+				Description:   "The connector slug, for example `example-erp`. A change replaces the binding.",
 				PlanModifiers: replace,
 			},
 			"credential_kind": schema.StringAttribute{
@@ -290,7 +290,15 @@ func (r *connectorCredentialBindingResource) Update(ctx context.Context, req res
 		return
 	}
 	// The secret travels only when the version moved: a re-apply never rotates.
-	rotate := !plan.SecretVersion.Equal(state.SecretVersion)
+	rotate := !plan.SecretVersion.IsNull() && !plan.SecretVersion.Equal(state.SecretVersion)
+	// A moved version with no secret would record a rotation that never happened.
+	if rotate && len(stringMapToSpec(plan.SecretFields)) == 0 {
+		resp.Diagnostics.AddAttributeError(path.Root("secret_fields"),
+			"secret_fields is required to rotate",
+			"`secret_version` changed but `secret_fields` is empty, so nothing would be rotated. "+
+				"Set `secret_fields` to the new secret, or keep `secret_version` unchanged.")
+		return
+	}
 	id := state.ID.ValueString()
 	if _, err := r.client.Update(ctx, credentialBindingKind, id, plan.toSpec(rotate)); err != nil {
 		resp.Diagnostics.AddError("Failed to update connector credential binding", err.Error())
