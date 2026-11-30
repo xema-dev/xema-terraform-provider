@@ -16,6 +16,7 @@ fallback.
 | ---------- | ---------------- | --------------------------------------------- |
 | `endpoint` | `XEMA_ENDPOINT`  | Control-plane-api base URL.                   |
 | `org`      | `XEMA_ORG`       | Xema organization id (optional; omit for operator mode). |
+| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_standing_grant` and `xema_service_consent`; they refuse without it. |
 | `token`    | `XEMA_TOKEN`     | Bearer token (sensitive): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
 
 ```hcl
@@ -144,6 +145,8 @@ Each resource kind below has a matching data source (`data.xema_<kind>`) that re
 | `xema_egress_destinations`      | `egress-destinations`   | biome-host-api        |
 | `xema_connection`               | `connection`            | connector-gateway-api |
 | `xema_connector_credential_binding` | `credential-binding` | credential-broker-api |
+| `xema_standing_grant`           | (gateway, no kind)      | authorization-api     |
+| `xema_service_consent`          | (gateway, no kind)      | biome-host-api        |
 
 Opaque object/array fields (e.g. `metadata`, `config_json`, `branding`,
 `lockfile`, `integrations`, `resources`, `access_grants`) are typed as
@@ -239,6 +242,17 @@ or key-order differences never show as drift.
 > `ROLE_ASSIGNMENT_SPEC_FIELD_RETIRED`). The credential running Terraform must
 > be a person's (an org admin who may confer the role): the route refuses a
 > service token by design, so a pipeline never assigns roles, its own included.
+> **`xema_standing_grant`** writes a standing capability grant (for example a service principal's
+> `biome:install@1`) with `subject_kind`, `subject_ref`, `capability`, `environment`, a write-only
+> `reason` (Terraform 1.11+), and optional `where` and `credential_binding_id`. It calls the
+> authorization-api org-admin grant routes through `api_base_url`, so a person's org-admin credential
+> is required and the API's refusal is shown as sent. Every attribute replaces it; import it by grant id
+> (`reason` is never returned, so an import plans no change); destroying it revokes it.
+> **`xema_service_consent`** lends an org administrator's consent right to a service principal
+> (`principal`) through biome-host-api (`api_base_url`), so pipeline installs settle consent. The API admits
+> it only for a person's own user token holding `biome:service-consent.lend@1`; a service or delegation
+> token is refused and the API's error is shown. The API has no read, so state is kept as the lend answered
+> it and a revocation made elsewhere is not detected. Destroying it revokes the lend.
 > **`xema_authorization_binding`** binds a role definition or a capability to one principal
 > (`target_kind`, `definition_id` or `capability`, `principal = { kind, ref }`), with
 > optional `scope_ref`, `environment_ref`, `until`, `where` and `except`. Every attribute

@@ -33,10 +33,11 @@ func TestProviderSchemaAttributes(t *testing.T) {
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("unexpected schema diagnostics: %v", resp.Diagnostics)
 	}
-	// The set is exact, not a minimum. The provider binds to ONE endpoint, the
-	// control plane; an attribute beyond these three is a second plane the
-	// provider would have to authenticate against and answer for.
-	want := map[string]bool{"endpoint": true, "org": true, "token": true}
+	// The set is exact, not a minimum. The provider binds to the control plane
+	// (`endpoint`) and, for the resources that live on other services, to the one
+	// gateway (`api_base_url`) with the same token; any attribute beyond these is
+	// another plane the provider would have to authenticate against and answer for.
+	want := map[string]bool{"endpoint": true, "org": true, "token": true, "api_base_url": true}
 	for attr := range want {
 		if _, ok := resp.Schema.Attributes[attr]; !ok {
 			t.Errorf("provider schema missing attribute %q", attr)
@@ -56,8 +57,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 28 {
-		t.Fatalf("expected 28 resources, got %d", got)
+	if got := len(resources); got != 30 {
+		t.Fatalf("expected 30 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -89,6 +90,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 		"xema_egress_destinations":          false,
 		"xema_connection":                   false,
 		"xema_connector_credential_binding": false,
+		"xema_standing_grant":               false,
+		"xema_service_consent":              false,
 	}
 	for _, factory := range resources {
 		var resp resource.MetadataResponse
@@ -131,6 +134,14 @@ func TestResourceSchemasValid(t *testing.T) {
 	}
 }
 
+// gatewayResources are the resources that are not control-plane kinds: they call
+// their own service through the gateway (`api_base_url`), so they have no
+// control-plane kind a data source could read. A new entry needs that reason.
+var gatewayResources = map[string]bool{
+	"xema_standing_grant":  true,
+	"xema_service_consent": true,
+}
+
 // TestEveryDataSourceReadsAManagedKind pins the data sources to the resource
 // kinds, one for one: a data source is the read-by-id view of a kind the
 // control plane manages, and nothing else.
@@ -162,6 +173,9 @@ func TestEveryDataSourceReadsAManagedKind(t *testing.T) {
 		kinds[meta.TypeName] = true
 	}
 	for name, seen := range kinds {
+		if gatewayResources[name] {
+			continue
+		}
 		if !seen {
 			t.Errorf("resource %q has no matching data source", name)
 		}

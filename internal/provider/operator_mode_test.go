@@ -46,9 +46,11 @@ func fakeControlPlane(t *testing.T, calls *[]recordedCall) *httptest.Server {
 // configureProvider runs the real provider Configure with an optional org.
 func configureProvider(t *testing.T, endpoint string, org tftypes.Value) *fwprovider.ConfigureResponse {
 	t.Helper()
+	apiBase := os.Getenv(envAPIBaseURL) // a test passes api_base_url through this variable
 	t.Setenv(envOrg, "")
 	t.Setenv(envEndpoint, "")
 	t.Setenv(envToken, "")
+	t.Setenv(envAPIBaseURL, "")
 	p := New("test")()
 	ctx := context.Background()
 	var sch fwprovider.SchemaResponse
@@ -56,9 +58,10 @@ func configureProvider(t *testing.T, endpoint string, org tftypes.Value) *fwprov
 	cfg := tfsdk.Config{
 		Schema: sch.Schema,
 		Raw: tftypes.NewValue(sch.Schema.Type().TerraformType(ctx), map[string]tftypes.Value{
-			"endpoint": tftypes.NewValue(tftypes.String, endpoint),
-			"org":      org,
-			"token":    tftypes.NewValue(tftypes.String, "tok"),
+			"endpoint":     tftypes.NewValue(tftypes.String, endpoint),
+			"org":          org,
+			"token":        tftypes.NewValue(tftypes.String, "tok"),
+			"api_base_url": tftypes.NewValue(tftypes.String, apiBase),
 		}),
 	}
 	resp := &fwprovider.ConfigureResponse{}

@@ -60,6 +60,9 @@ type Client struct {
 	// unknown value (plan time, org fed from another resource). It can be handed
 	// to resources so they plan, but it never issues a request.
 	orgPending bool
+	// apiBaseURL is the gateway base URL for the services outside the control
+	// plane; empty when the provider sets none (see WithAPIBaseURL).
+	apiBaseURL string
 }
 
 // New constructs a Client. endpoint is the control-plane base URL (any trailing

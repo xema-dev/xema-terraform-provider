@@ -22,9 +22,10 @@ import (
 
 // Environment variables used as fallbacks for the provider configuration.
 const (
-	envEndpoint = "XEMA_ENDPOINT"
-	envOrg      = "XEMA_ORG"
-	envToken    = "XEMA_TOKEN"
+	envEndpoint   = "XEMA_ENDPOINT"
+	envOrg        = "XEMA_ORG"
+	envToken      = "XEMA_TOKEN"
+	envAPIBaseURL = "XEMA_API_BASE_URL"
 )
 
 // Ensure xemaProvider satisfies the framework interface.
@@ -44,9 +45,10 @@ func New(version string) func() provider.Provider {
 
 // providerModel maps the provider configuration block.
 type providerModel struct {
-	Endpoint types.String `tfsdk:"endpoint"`
-	Org      types.String `tfsdk:"org"`
-	Token    types.String `tfsdk:"token"`
+	Endpoint   types.String `tfsdk:"endpoint"`
+	Org        types.String `tfsdk:"org"`
+	Token      types.String `tfsdk:"token"`
+	APIBaseURL types.String `tfsdk:"api_base_url"`
 }
 
 func (p *xemaProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -67,6 +69,12 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 				Description: "Xema organization id. May also be set via the XEMA_ORG environment variable. " +
 					"Omit it to run in operator mode: only installation-scoped resources (`xema_org`) work, " +
 					"and every org-scoped resource or data source fails with a diagnostic.",
+			},
+			"api_base_url": schema.StringAttribute{
+				Optional: true,
+				Description: "Gateway base URL, the same the `xema` CLI uses: a service is reached at `<api_base_url>/<service-name><path>`. " +
+					"Needed only by `xema_standing_grant` (authorization-api) and `xema_service_consent` (biome-host-api). " +
+					"May also be set via the XEMA_API_BASE_URL environment variable.",
 			},
 			"token": schema.StringAttribute{
 				Optional:    true,
@@ -115,6 +123,7 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 	} else {
 		c = client.New(endpoint, org, token, nil)
 	}
+	c.WithAPIBaseURL(resolve(cfg.APIBaseURL, envAPIBaseURL))
 	resp.DataSourceData = c
 	resp.ResourceData = c
 }
@@ -149,6 +158,8 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewSkillResource,
 		NewModelResource,
 		NewSpaceResource,
+		NewStandingGrantResource,
+		NewServiceConsentResource,
 	}
 }
 
