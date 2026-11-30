@@ -128,6 +128,7 @@ Each resource kind below has a matching data source (`data.xema_<kind>`) that re
 | `xema_role`                     | `role`                  | authorization-api     |
 | `xema_role_assignment`          | `role-assignment`       | authorization-api     |
 | `xema_authorization_binding`    | `authorization-binding` | authorization-api     |
+| `xema_guardrail`                | `guardrail`             | authorization-api     |
 | `xema_service_principal`        | `service-principal`     | identity-api          |
 | `xema_team`                     | `team`                  | authorization-api     |
 | `xema_environment`              | `environment`           | authorization-api     |
@@ -244,6 +245,10 @@ or key-order differences never show as drift.
 > the 409 names its id; import it. A person's administrator credential is required, and a
 > pipeline runs Terraform with an administrator's short-lived credential. See
 > `docs/resources/authorization_binding.md`.
+> **`xema_guardrail`** narrows what roles confer: `effect` (`deny`, `ask`, `cap` or `require`; `cap` is a
+> boundary, there is no boundary resource), `applies` (`actions`, optional `principals`, `subject_kind`,
+> `environment_ref`), optional `scope_ref`, `parameters` and `until`. Only `parameters` and `until` change in
+> place; a new scope, effect or `applies` replaces it. See `docs/resources/guardrail.md`.
 > **`xema_service_principal`** creates a machine identity with an OAuth client
 > (`client_id`, `token_endpoint`, `client_secret`). `name` (lowercase, digits and
 > `-`, at most 40 characters), `display_name` and `description` replace it on any
