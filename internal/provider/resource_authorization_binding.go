@@ -433,14 +433,14 @@ func bindingError(err error, summary string, target string) (string, string, *pa
 		case 403:
 			return "The configured credential may not grant this", fmt.Sprintf(
 				"The door refused the binding (%s): %s. This is final and is not retried; a person's administrator credential "+
-					"with the authority to grant it must run Terraform.", apiErr.Code, apiErr.Message), nil
+					"with the authority to grant it must run Terraform.", apiErr.Code, apiErr.Text()), nil
 		case 404:
 			if target != "" {
 				p := path.Root(target)
-				return "Binding target not found", fmt.Sprintf("%s: %s", apiErr.Code, apiErr.Message), &p
+				return "Binding target not found", fmt.Sprintf("%s: %s", apiErr.Code, apiErr.Text()), &p
 			}
 		case 409:
-			return "Authorization binding conflict", fmt.Sprintf("%s: %s", apiErr.Code, apiErr.Message), nil
+			return "Authorization binding conflict", fmt.Sprintf("%s: %s", apiErr.Code, apiErr.Text()), nil
 		}
 	}
 	return summary, err.Error(), nil

@@ -365,9 +365,9 @@ func guardrailError(err error, summary string) (string, string) {
 		case 403:
 			return "The configured credential may not set this guardrail", fmt.Sprintf(
 				"The door refused the guardrail (%s): %s. This is final and is not retried; a credential with the authority "+
-					"to set it must run Terraform.", apiErr.Code, apiErr.Message)
+					"to set it must run Terraform.", apiErr.Code, apiErr.Text())
 		case 422:
-			return "The guardrail was refused", fmt.Sprintf("%s: %s", apiErr.Code, apiErr.Message)
+			return "The guardrail was refused", fmt.Sprintf("%s: %s", apiErr.Code, apiErr.Text())
 		}
 	}
 	return summary, err.Error()

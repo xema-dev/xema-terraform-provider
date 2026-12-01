@@ -139,5 +139,5 @@ func biomeInstallConsentRefused(apiErr *client.APIError, accept types.Bool) (str
 // only that status and code; what ran follows the stage, as for the 422.
 func biomeInstallConsentRefusalUnmapped(apiErr *client.APIError) (string, string) {
 	return "Biome install consent refusal unmapped", fmt.Sprintf("Control-plane received an unmapped consent "+
-		"refusal (%s: %s); report it.", apiErr.Code, apiErr.Message) + consentRefusalOutcome(apiErr)
+		"refusal (%s: %s); report it.", apiErr.Code, apiErr.Text()) + consentRefusalOutcome(apiErr)
 }
