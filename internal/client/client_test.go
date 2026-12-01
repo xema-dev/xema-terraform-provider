@@ -273,6 +273,40 @@ func TestAPIErrorEchoesBodyWhenMessageEmpty(t *testing.T) {
 	}
 }
 
+func TestProblemDocumentRefusalNamesDetailAndDenyCode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"type":     "about:blank",
+			"title":    "Forbidden",
+			"status":   403,
+			"code":     "FORBIDDEN",
+			"detail":   "the caller holds no grant on this space",
+			"denyCode": "NO_GRANT",
+		})
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "org-1", "tok", srv.Client())
+	_, err := c.Create(context.Background(), "skill", map[string]any{})
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) {
+		t.Fatalf("expected *APIError, got %v", err)
+	}
+	want := "the caller holds no grant on this space (denyCode NO_GRANT)"
+	if got := apiErr.Text(); got != want {
+		t.Errorf("text = %q, want %q", got, want)
+	}
+	if got := apiErr.Error(); !strings.Contains(got, "FORBIDDEN "+want) {
+		t.Errorf("error = %q, want code, detail and deny code", got)
+	}
+	titleOnly := &APIError{Status: 403, Code: "FORBIDDEN", Title: "Forbidden"}
+	if got := titleOnly.Text(); got != "Forbidden" {
+		t.Errorf("title fallback = %q", got)
+	}
+}
+
 func TestAPIErrorNamesTheService(t *testing.T) {
 	cp := &APIError{Status: 404, Code: "X", Message: "m"}
 	if got := cp.Error(); got != "control-plane responded 404: X m" {

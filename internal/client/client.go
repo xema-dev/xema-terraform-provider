@@ -118,11 +118,16 @@ type Resource struct {
 
 // APIError is a non-2xx response from the control plane. The Code/Message are
 // surfaced from the JSON error envelope when present so a 501 NOT_WIRED or a
-// 4xx from the owning service reads clearly.
+// 4xx from the owning service reads clearly. A refusal answered as an RFC 9457
+// problem document states its text in Detail (Title as a fallback) and, when
+// the door says why, DenyCode; Text() reads whichever the response carries.
 type APIError struct {
-	Status  int
-	Code    string `json:"code"`
-	Message string `json:"message"`
+	Status   int
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Title    string `json:"title"`
+	Detail   string `json:"detail"`
+	DenyCode string `json:"denyCode"`
 	// Reason is the typed stop reason an error carries when it has one (a
 	// biome install's refused consent names why it stopped); empty otherwise.
 	Reason string `json:"reason"`
@@ -138,6 +143,26 @@ type APIError struct {
 	body    string
 }
 
+// Text is the human-readable reason of the refusal: the envelope's message, else
+// the problem document's detail, else its title; with the deny code appended
+// when the response states one. Empty when the response carries none of them.
+func (e *APIError) Text() string {
+	text := e.Message
+	if text == "" {
+		text = e.Detail
+	}
+	if text == "" {
+		text = e.Title
+	}
+	if e.DenyCode != "" {
+		if text == "" {
+			return "denyCode " + e.DenyCode
+		}
+		return text + " (denyCode " + e.DenyCode + ")"
+	}
+	return text
+}
+
 // maxErrorBodyEcho bounds the raw body appended to an error with a code but no message.
 const maxErrorBodyEcho = 500
 
@@ -146,15 +171,16 @@ func (e *APIError) Error() string {
 	if e.Service != "" {
 		who = e.Service
 	}
-	if e.Code != "" || e.Message != "" {
-		if e.Message == "" && e.body != "" {
+	text := e.Text()
+	if e.Code != "" || text != "" {
+		if text == "" && e.body != "" {
 			body := e.body
 			if len(body) > maxErrorBodyEcho {
 				body = body[:maxErrorBodyEcho] + "..."
 			}
 			return fmt.Sprintf("%s responded %d: %s %s", who, e.Status, e.Code, body)
 		}
-		return fmt.Sprintf("%s responded %d: %s %s", who, e.Status, e.Code, e.Message)
+		return fmt.Sprintf("%s responded %d: %s %s", who, e.Status, e.Code, text)
 	}
 	return fmt.Sprintf("%s responded %d: %s", who, e.Status, e.body)
 }
