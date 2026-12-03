@@ -13,7 +13,7 @@ permissions:
 jobs:
   goreleaser:
     name: goreleaser
-    runs-on: [general, x64]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     timeout-minutes: 20
     steps:
       - name: Checkout
