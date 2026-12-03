@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
@@ -479,5 +480,80 @@ func TestBiomeInstallConsentRefusedInstallationReadNotAuthorized(t *testing.T) {
 	}
 	if strings.Contains(d.Detail(), "accept_permissions") || strings.Contains(d.Detail(), "installation-consent.decide") {
 		t.Errorf("an installation read refusal is not fixed by accepting or the decide role: %q", d.Detail())
+	}
+}
+
+// biomeOnlyIDPlan is the plan of an install configured with only biome_id: the
+// three JSON attributes carry the schema defaults.
+func biomeOnlyIDPlan(t *testing.T, obj tftypes.Object, sch schema.Schema) tftypes.Value {
+	t.Helper()
+	vals := map[string]tftypes.Value{
+		"id":                 tftypes.NewValue(tftypes.String, tftypes.UnknownValue),
+		"biome_id":           tftypes.NewValue(tftypes.String, "slack-connector"),
+		"accept_permissions": tftypes.NewValue(tftypes.Bool, nil),
+	}
+	for _, name := range []string{"config_json", "connections", "resources"} {
+		attr, ok := sch.Attributes[name].(schema.StringAttribute)
+		if !ok || !attr.Optional || !attr.Computed || attr.Required || attr.Default == nil {
+			t.Fatalf("%s must be optional+computed with a default: %#v", name, sch.Attributes[name])
+		}
+		var resp defaults.StringResponse
+		attr.Default.DefaultString(context.Background(), defaults.StringRequest{}, &resp)
+		vals[name] = tftypes.NewValue(tftypes.String, resp.PlanValue.ValueString())
+	}
+	return tftypes.NewValue(obj, vals)
+}
+
+func TestBiomeInstallOnlyBiomeIDSendsEmptyDefaultsAndReadsBackWithoutDiff(t *testing.T) {
+	fake := fakeBiomeInstallControlPlane(t)
+	r := &biomeInstallResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
+	sch, obj := biomeInstallSchema(t, r)
+	plan := biomeOnlyIDPlan(t, obj, sch)
+	resp := resource.CreateResponse{State: tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}}
+	r.Create(context.Background(), resource.CreateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: plan}}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("create: %v", resp.Diagnostics)
+	}
+	if m, ok := fake.sent["configJson"].(map[string]any); !ok || len(m) != 0 {
+		t.Errorf("configJson = %#v, want {}", fake.sent["configJson"])
+	}
+	for _, k := range []string{"connections", "resources"} {
+		if a, ok := fake.sent[k].([]any); !ok || len(a) != 0 {
+			t.Errorf("%s = %#v, want []", k, fake.sent[k])
+		}
+	}
+	// The state equals the plan: no diff on the next plan.
+	if !statesEqualExceptID(t, resp.State.Raw, plan) {
+		t.Errorf("state differs from the plan: %v vs %v", resp.State.Raw, plan)
+	}
+}
+
+func statesEqualExceptID(t *testing.T, got, want tftypes.Value) bool {
+	t.Helper()
+	var g, w map[string]tftypes.Value
+	if err := got.As(&g); err != nil {
+		t.Fatal(err)
+	}
+	if err := want.As(&w); err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range []string{"biome_id", "config_json", "connections", "resources", "accept_permissions"} {
+		if !g[k].Equal(w[k]) {
+			return false
+		}
+	}
+	return true
+}
+
+func TestBiomeInstallReadbackOfAbsentOrEmptyEqualsTheDefault(t *testing.T) {
+	for name, spec := range map[string]map[string]any{
+		"absent": {"biomeId": "b"},
+		"null":   {"biomeId": "b", "configJson": nil, "connections": nil, "resources": nil},
+		"empty":  {"biomeId": "b", "configJson": map[string]any{}, "connections": []any{}, "resources": []any{}},
+	} {
+		_, cfg, conns, res := biomeInstallReadback(spec)
+		if cfg.ValueString() != "{}" || conns.ValueString() != "[]" || res.ValueString() != "[]" {
+			t.Errorf("%s: readback = %v %v %v, want {} [] []", name, cfg, conns, res)
+		}
 	}
 }

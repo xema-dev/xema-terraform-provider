@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -91,19 +92,25 @@ func (r *biomeInstallResource) Schema(_ context.Context, _ resource.SchemaReques
 				},
 			},
 			"config_json": schema.StringAttribute{
-				Required:    true,
+				Optional:    true,
+				Computed:    true,
 				CustomType:  jsontypes.NormalizedType{},
-				Description: "Install configuration as a JSON object.",
+				Default:     stringdefault.StaticString("{}"),
+				Description: "Install configuration as a JSON object. Optional; defaults to `{}`.",
 			},
 			"connections": schema.StringAttribute{
-				Required:    true,
+				Optional:    true,
+				Computed:    true,
 				CustomType:  jsontypes.NormalizedType{},
-				Description: "Bound org connections as a JSON array of { adapterKind, orgConnectionId }.",
+				Default:     stringdefault.StaticString("[]"),
+				Description: "Bound org connections as a JSON array of { adapterKind, orgConnectionId }. Optional; defaults to `[]`.",
 			},
 			"resources": schema.StringAttribute{
-				Required:    true,
+				Optional:    true,
+				Computed:    true,
 				CustomType:  jsontypes.NormalizedType{},
-				Description: "Bound resources as a JSON array of { adapterKind, selector }.",
+				Default:     stringdefault.StaticString("[]"),
+				Description: "Bound resources as a JSON array of { adapterKind, selector }. Optional; defaults to `[]`.",
 			},
 			"accept_permissions": schema.BoolAttribute{
 				Optional: true,
@@ -168,9 +175,20 @@ func (m *biomeInstallModel) applyReadback(spec map[string]any) {
 // biomeInstallReadback reads the server-reported fields of a biome install.
 func biomeInstallReadback(spec map[string]any) (types.String, jsontypes.Normalized, jsontypes.Normalized, jsontypes.Normalized) {
 	return types.StringValue(specString(spec, "biomeId")),
-		specNormalized(spec, "configJson"),
-		specNormalized(spec, "connections"),
-		specNormalized(spec, "resources")
+		specNormalizedOr(spec, "configJson", "{}"),
+		specNormalizedOr(spec, "connections", "[]"),
+		specNormalizedOr(spec, "resources", "[]")
+}
+
+// specNormalizedOr reads a JSON field like specNormalized, but an absent or
+// null key reads as the attribute's schema default, so an install that left
+// the attribute unset shows no diff against the planned default.
+func specNormalizedOr(spec map[string]any, key, def string) jsontypes.Normalized {
+	v := specNormalized(spec, key)
+	if v.IsNull() {
+		return jsontypes.NewNormalizedValue(def)
+	}
+	return v
 }
 
 // biomeInstallFailure explains a failed create or update. The typed consent

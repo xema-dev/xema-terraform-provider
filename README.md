@@ -45,7 +45,9 @@ other kind still needs an org-admin person token, and assigning roles refuses a
 service token by design. The service needs two grants in that org:
 
 - `biome:install@1`, to be admitted at all (without it the install is refused
-  with `service-principal-lacks-install`);
+  with `service-principal-lacks-install`). It is an admin-access action, so its
+  role clause carries `where = { access = ["admin"] }`; without that the role is
+  refused with `400 BINDING_RESOLVES_TO_NOTHING`;
 - `authorization:installation-consent.decide@1`, held through a role, to give
   consent (`accept_permissions = true`). It is a guarded (manage-permissions)
   action, so the role's clause carries `where = { access = ["manage-permissions"] }`
@@ -61,9 +63,6 @@ provider "xema" {}
 
 resource "xema_biome_install" "slack" {
   biome_id           = "slack-connector"
-  config_json        = jsonencode({})
-  connections        = jsonencode([])
-  resources          = jsonencode([])
   accept_permissions = true
 }
 ```
@@ -205,6 +204,8 @@ or key-order differences never show as drift.
 > configurable; a concurrent write fails with a clear conflict message. Destroying
 > it resets the policy to `public-only`.
 > **`xema_biome_install`** manages **org-scoped** installs (`projectId` null);
+> `config_json`, `connections` and `resources` are optional and default to `{}`,
+> `[]` and `[]`, so `biome_id` alone installs a biome;
 > the pinned biome version is service-managed and is not a declarable field, and
 > changing `biome_id` replaces the install. The control plane plans the install,
 > gives the grant consent the plan asks for when `accept_permissions = true`

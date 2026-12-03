@@ -146,6 +146,18 @@ resource "xema_role" "consent_decider" {
   })
 }
 
+# A custom role whose pattern allows the biome install. `biome:install@1` is an
+# admin-access action, so its clause carries where = { access = ["admin"] };
+# without it the role is refused with 400 BINDING_RESOLVES_TO_NOTHING.
+resource "xema_role" "biome_installer" {
+  slug         = "biome-installer"
+  display_name = "Biome installer"
+  description  = "May install biomes in this org."
+  pattern = jsonencode({
+    clauses = [{ actions = "biome:install@1", where = { access = ["admin"] } }]
+  })
+}
+
 variable "pipeline_principal_id" {
   type        = string
   description = "Principal id of the pipeline's service identity."
@@ -155,6 +167,15 @@ variable "pipeline_principal_id" {
 # credential (an org admin): assigning roles refuses a service token by design.
 resource "xema_role_assignment" "pipeline_consent_decider" {
   definition_id = xema_role.consent_decider.id
+  principal = {
+    kind = "service"
+    ref  = var.pipeline_principal_id
+  }
+}
+
+# The pipeline's service identity may install biomes. Same rule as above.
+resource "xema_role_assignment" "pipeline_biome_installer" {
+  definition_id = xema_role.biome_installer.id
   principal = {
     kind = "service"
     ref  = var.pipeline_principal_id
@@ -203,13 +224,22 @@ resource "xema_deliverable_spec" "adr" {
 # install whose plan needs consent is refused before it runs. It acts only when
 # the install is created. Run from a pipeline, the provider's token can be the
 # pipeline's own service-principal token (with `org` set): that service must
-# hold `biome:install@1` in the org to be admitted at all, and the
+# hold `biome:install@1` in the org to be admitted at all (the biome_installer
+# role above: the clause needs where = { access = ["admin"] }), and the
 # consent-decide role assigned above to give consent.
+# config_json, connections and resources are optional and default to {} [] [].
 resource "xema_biome_install" "slack" {
   biome_id           = "slack-connector"
   config_json        = jsonencode({ defaultChannel = "#general" })
   connections        = jsonencode([{ adapterKind = "chat", orgConnectionId = "oi_123" }])
   resources          = jsonencode([{ adapterKind = "chat", selector = { team = "platform" } }])
+  accept_permissions = true
+}
+
+# The minimal install: biome_id and accept_permissions only. config_json,
+# connections and resources default to {} [] [].
+resource "xema_biome_install" "minimal" {
+  biome_id           = "docs-connector"
   accept_permissions = true
 }
 
