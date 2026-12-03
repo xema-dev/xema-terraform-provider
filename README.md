@@ -47,7 +47,10 @@ service token by design. The service needs two grants in that org:
 - `biome:install@1`, to be admitted at all (without it the install is refused
   with `service-principal-lacks-install`);
 - `authorization:installation-consent.decide@1`, held through a role, to give
-  consent (`accept_permissions = true`).
+  consent (`accept_permissions = true`). It is a guarded (manage-permissions)
+  action, so the role's clause carries `where = { access = ["manage-permissions"] }`
+  and `bound = "grantor"` (see `examples/main.tf`); without them the binding is
+  refused with 400 `BINDING_RESOLVES_TO_NOTHING`.
 
 An org admin declares the roles and their `xema_role_assignment`s once, with a
 person's credential.
@@ -230,7 +233,9 @@ or key-order differences never show as drift.
 > change), `display_name`, optional `description` and `pattern`, a JSON object
 > (write it with `jsonencode`) of `{ clauses: [{ actions, where?, except?,
 > bound? }] }`. `actions` is one action glob string per clause (`except` is a
-> list of globs); permit several actions with several clauses. `grants` is retired: the control plane refuses it with 400
+> list of globs); permit several actions with several clauses. A guarded-class
+> action (such as `authorization:installation-consent.decide@1`) is reached only by a clause
+> whose `where` names its access class and whose `bound` is `grantor`. `grants` is retired: the control plane refuses it with 400
 > `ROLE_SPEC_FIELD_RETIRED`. Who holds the role is not part of it.
 > **`xema_role_assignment`** (deprecated: use `xema_authorization_binding`) binds one role definition to one principal
 > (`definition_id`, usually `xema_role.<name>.id`; `principal = { kind, ref }`

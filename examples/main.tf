@@ -130,12 +130,19 @@ resource "xema_role" "kb_editor" {
 
 # A custom role whose pattern allows the consent-decide action, so a pipeline's
 # service identity can approve the permissions a biome install asks for.
+# Consent-decide is a guarded (manage-permissions) action: its clause must name
+# that access and be bound to the grantor, or the binding resolves to nothing
+# (400 BINDING_RESOLVES_TO_NOTHING).
 resource "xema_role" "consent_decider" {
   slug         = "installation-consent-decider"
   display_name = "Installation consent decider"
   description  = "May decide installation permission consent for this org."
   pattern = jsonencode({
-    clauses = [{ actions = "authorization:installation-consent.decide@1" }]
+    clauses = [{
+      actions = "authorization:installation-consent.decide@1"
+      where   = { access = ["manage-permissions"] }
+      bound   = "grantor"
+    }]
   })
 }
 
