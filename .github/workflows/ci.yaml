@@ -17,7 +17,7 @@ permissions:
 jobs:
   ci:
     name: fmt / vet / test / build
-    runs-on: [general, x64]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
@@ -47,7 +47,7 @@ jobs:
     name: ci/required
     needs: [ci]
     if: always()
-    runs-on: [general, x64]
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     timeout-minutes: 2
     steps:
       - run: test "${{ needs.ci.result }}" = success
