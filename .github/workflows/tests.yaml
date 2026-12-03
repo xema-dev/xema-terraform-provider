@@ -1,0 +1,23 @@
+name: Tests
+
+# Manual lane only (owner ruling 12-03, XEMA-13853): CI runs no test suite on push, PR or merge_group.
+on: workflow_dispatch
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: go test
+    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - run: go mod download
+      - run: go test ./...

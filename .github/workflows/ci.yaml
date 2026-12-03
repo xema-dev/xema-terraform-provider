@@ -16,7 +16,7 @@ permissions:
 
 jobs:
   ci:
-    name: fmt / vet / test / build
+    name: fmt / vet / build
     runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
     timeout-minutes: 20
     steps:
@@ -39,7 +39,6 @@ jobs:
           fi
 
       - run: go vet ./...
-      - run: go test ./...
       - run: go build ./...
 
   # The one required check of the develop rulesets (XEMA-7710): green only when every job above is green.
