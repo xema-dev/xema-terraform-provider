@@ -16,7 +16,7 @@ fallback.
 | ---------- | ---------------- | --------------------------------------------- |
 | `endpoint` | `XEMA_ENDPOINT`  | Control-plane-api base URL.                   |
 | `org`      | `XEMA_ORG`       | Xema organization id (optional; omit for operator mode). |
-| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_standing_grant` and `xema_service_consent`; they refuse without it. |
+| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_standing_grant`, `xema_installation_binding` and `xema_service_consent`; they refuse without it. |
 | `token`    | `XEMA_TOKEN`     | Bearer token (sensitive): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
 
 ```hcl
@@ -149,6 +149,7 @@ Each resource kind below has a matching data source (`data.xema_<kind>`) that re
 | `xema_connector_credential_binding` | `credential-binding` | credential-broker-api |
 | `xema_standing_grant`           | (gateway, no kind)      | authorization-api     |
 | `xema_service_consent`          | (gateway, no kind)      | biome-host-api        |
+| `xema_installation_binding`     | (gateway, no kind)      | authorization-api     |
 
 Opaque object/array fields (e.g. `metadata`, `config_json`, `branding`,
 `lockfile`, `integrations`, `resources`, `access_grants`) are typed as
