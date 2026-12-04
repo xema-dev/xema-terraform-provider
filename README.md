@@ -133,6 +133,7 @@ Each resource kind below has a matching data source (`data.xema_<kind>`) that re
 | `xema_authorization_binding`    | `authorization-binding` | authorization-api     |
 | `xema_guardrail`                | `guardrail`             | authorization-api     |
 | `xema_service_principal`        | `service-principal`     | identity-api          |
+| `xema_federated_credential`     | (sub-resource of `service-principal`) | control-plane-api |
 | `xema_team`                     | `team`                  | authorization-api     |
 | `xema_environment`              | `environment`           | authorization-api     |
 | `xema_space`                    | `space`                 | space-registry-api    |
@@ -297,6 +298,47 @@ or key-order differences never show as drift.
 >   -d client_id="$CLIENT_ID" \
 >   -d client_secret="$CLIENT_SECRET" \
 >   -d scope="audience:$AUDIENCE"   # AUDIENCE = xema_service_principal.<name>.audience
+> ```
+> **A federated service principal** (`xema_service_principal` with
+> `authentication = "federated"`) holds no client secret: `client_id`,
+> `client_secret`, `token_endpoint`, `credential_revision` and `audience` stay
+> null, nothing secret enters state, and `rotation_trigger` and
+> `rotation_overlap_seconds` are refused. `authentication` defaults to
+> `client_secret` and never changes in place (a different mode replaces the
+> principal), so existing configurations plan no change. The principal acts only
+> through `xema_federated_credential` resources: each binds one exact CI issuer
+> and subject (no wildcard), plus an `audience` (the exact value the realm declares for this issuer) and 1 to 10 exact `claims` that pin the
+> caller. The issuer must be trusted in the realm's deployment configuration, and
+> the pipeline requests its OIDC token for the credential's `audience`. Import a credential by `<service_principal_id>/<credential_id>`;
+> destroy withdraws it. See `docs/resources/federated_credential.md`.
+>
+> ```hcl
+> resource "xema_service_principal" "deploy" {
+>   name           = "deploy"
+>   display_name   = "Deploy pipeline"
+>   authentication = "federated"
+> }
+>
+> # GitHub Actions
+> resource "xema_federated_credential" "github_prod" {
+>   service_principal_id = xema_service_principal.deploy.id
+>   issuer               = "https://token.actions.githubusercontent.com"
+>   subject              = "repo:acme/billing:environment:prod"
+>   audience             = "xema-store-publish" # the workflow requests its OIDC token for this audience
+>   claims = {
+>     repository_id       = "<repo id>"
+>     repository_owner_id = "<owner id>"
+>   }
+> }
+>
+> # Entra managed identity: the subject is the identity's object id
+> resource "xema_federated_credential" "entra_mi" {
+>   service_principal_id = xema_service_principal.deploy.id
+>   issuer               = "https://login.microsoftonline.com/<tenant>/v2.0"
+>   subject              = "<managed identity object id>"
+>   audience             = "<entra audience the realm declares>" # the value Entra puts in aud
+>   claims               = { oid = "<managed identity object id>" }
+> }
 > ```
 > **`xema_space`** updates `classification` in place; changing `ref`,
 > `display_name`, or `labels` forces replacement (the owning service's update is

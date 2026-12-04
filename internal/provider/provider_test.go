@@ -57,8 +57,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 31 {
-		t.Fatalf("expected 31 resources, got %d", got)
+	if got := len(resources); got != 32 {
+		t.Fatalf("expected 32 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -93,6 +93,7 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 		"xema_standing_grant":               false,
 		"xema_service_consent":              false,
 		"xema_installation_binding":         false,
+		"xema_federated_credential":         false,
 	}
 	for _, factory := range resources {
 		var resp resource.MetadataResponse
@@ -137,10 +138,13 @@ func TestResourceSchemasValid(t *testing.T) {
 
 // gatewayResources are the resources that are not control-plane kinds: they call
 // their own service through the gateway (`api_base_url`), so they have no
-// control-plane kind a data source could read. A new entry needs that reason.
+// control-plane kind a data source could read. A federated credential is a
+// sub-resource of a service principal, with no kind of its own. A new entry needs that reason.
 var gatewayResources = map[string]bool{
-	"xema_standing_grant":  true,
-	"xema_service_consent": true,
+	"xema_standing_grant":       true,
+	"xema_service_consent":      true,
+	"xema_installation_binding": true,
+	"xema_federated_credential": true,
 }
 
 // TestEveryDataSourceReadsAManagedKind pins the data sources to the resource
