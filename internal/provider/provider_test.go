@@ -57,8 +57,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 30 {
-		t.Fatalf("expected 30 resources, got %d", got)
+	if got := len(resources); got != 31 {
+		t.Fatalf("expected 31 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -92,6 +92,7 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 		"xema_connector_credential_binding": false,
 		"xema_standing_grant":               false,
 		"xema_service_consent":              false,
+		"xema_installation_binding":         false,
 	}
 	for _, factory := range resources {
 		var resp resource.MetadataResponse

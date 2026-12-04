@@ -212,7 +212,14 @@ func (c *Client) doURL(ctx context.Context, method, url string, body any, out an
 
 // doURLWithHeaders is doURL with extra request headers (an Idempotency-Key).
 func (c *Client) doURLWithHeaders(ctx context.Context, method, url string, headers map[string]string, body any, out any) error {
-	if c.orgPending {
+	return c.doRequest(ctx, method, url, headers, body, out, true)
+}
+
+// doRequest is the one request path. withOrg says the call is org-scoped: it
+// refuses an org-pending client and sends the X-Xema-Org-Id header. An
+// installation-scoped call (withOrg false) depends on neither.
+func (c *Client) doRequest(ctx context.Context, method, url string, headers map[string]string, body any, out any, withOrg bool) error {
+	if withOrg && c.orgPending {
 		return fmt.Errorf("the provider org is not known yet; it cannot be used before apply")
 	}
 	var rdr io.Reader
@@ -229,7 +236,7 @@ func (c *Client) doURLWithHeaders(ctx context.Context, method, url string, heade
 		return fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
-	if c.org != "" {
+	if withOrg && c.org != "" {
 		req.Header.Set(orgHeader, c.org)
 	}
 	req.Header.Set("Accept", "application/json")

@@ -73,7 +73,7 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 			"api_base_url": schema.StringAttribute{
 				Optional: true,
 				Description: "Gateway base URL, the same the `xema` CLI uses: a service is reached at `<api_base_url>/<service-name><path>`. " +
-					"Needed only by `xema_standing_grant` (authorization-api) and `xema_service_consent` (biome-host-api). " +
+					"Needed only by `xema_standing_grant` and `xema_installation_binding` (authorization-api) and `xema_service_consent` (biome-host-api). " +
 					"May also be set via the XEMA_API_BASE_URL environment variable.",
 			},
 			"token": schema.StringAttribute{
@@ -159,6 +159,7 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewModelResource,
 		NewSpaceResource,
 		NewStandingGrantResource,
+		NewInstallationBindingResource,
 		NewServiceConsentResource,
 	}
 }
