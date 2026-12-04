@@ -33,6 +33,7 @@ var notServerFilled = map[string]string{
 	"xema_role_assignment.environment_ref":                   "the author's environment: the server stores what it is given, else nothing",
 	"xema_role_assignment.until":                             "the author's end time: the server stores what it is given, else nothing",
 	"xema_service_principal.description":                     "the author's text: the server stores what it is given, else nothing",
+	"xema_federated_credential.description":                  "the author's text: the server stores what it is given, else nothing",
 	"xema_service_principal.rotation_trigger":                "a provider-side trigger the server never sees",
 	"xema_credential_binding.secret_version":                 "a provider-side rotation label the server never sees",
 	"xema_credential_binding.project_id":                     "the author's project: the server stores what it is given, else nothing",

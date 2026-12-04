@@ -140,7 +140,7 @@ func servicePrincipalSchema(t *testing.T, r *servicePrincipalResource) (schema.S
 }
 
 var spAttrs = []string{
-	"id", "name", "display_name", "description", "rotation_trigger", "rotation_overlap_seconds",
+	"id", "name", "display_name", "description", "authentication", "rotation_trigger", "rotation_overlap_seconds",
 	"client_id", "audience", "token_endpoint", "credential_revision", "state", "client_secret",
 }
 
