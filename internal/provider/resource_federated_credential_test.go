@@ -6,12 +6,15 @@ package provider
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -27,6 +30,7 @@ import (
 const (
 	testGitHubIssuer  = "https://token.actions.githubusercontent.com"
 	testGitHubSubject = "repo:acme/billing:environment:prod"
+	testAudience      = "https://realm.example/federation/deploy"
 )
 
 // federatedServer answers as the control plane does for a federated principal
@@ -36,6 +40,7 @@ type federatedServer struct {
 	principalSpec map[string]any
 	credentials   map[string]map[string]any
 	sentKeys      []string
+	sentBody      map[string]any
 	// refuse, when set, answers a credential create with 422 and this code.
 	refuse string
 	// withdrawn counts DELETEs of a credential.
@@ -70,10 +75,11 @@ func fakeFederatedControlPlane(t *testing.T) *federatedServer {
 			}
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			fake.sentBody = body
 			fake.sentKeys = append(fake.sentKeys, r.Header.Get("Idempotency-Key"))
 			cred := map[string]any{
 				"id": "fc-1", "principalId": "sp-f", "issuer": body["issuer"], "subject": body["subject"],
-				"audience": "aud-realm", "description": body["description"], "createdAt": "2026-12-04T10:00:00.000Z",
+				"audience": body["audience"], "claims": body["claims"], "description": body["description"], "createdAt": "2026-12-04T10:00:00.000Z",
 			}
 			fake.credentials["fc-1"] = cred
 			w.WriteHeader(http.StatusCreated)
@@ -135,8 +141,11 @@ func createFederatedCredential(t *testing.T, fake *federatedServer) (*federatedC
 		"issuer":               tfStr(testGitHubIssuer),
 		"subject":              tfStr(testGitHubSubject),
 		"description":          tfStr("prod deploy"),
-		"audience":             tfUnknown(),
-		"created_at":           tfUnknown(),
+		"audience":             tfStr(testAudience),
+		"claims": tftypes.NewValue(tftypes.Map{ElementType: tftypes.String}, map[string]tftypes.Value{
+			"repository_id": tfStr("123"), "repository_owner_id": tfStr("456"),
+		}),
+		"created_at": tfUnknown(),
 	})
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}}
 	r.Create(context.Background(), resource.CreateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: plan}}, &resp)
@@ -159,7 +168,7 @@ func TestFederatedCredentialCreateThenReadIsStable(t *testing.T) {
 		t.Fatalf("create: %v", resp.Diagnostics)
 	}
 	created := readFC(t, state)
-	if created.ID.ValueString() != "fc-1" || created.Audience.ValueString() != "aud-realm" ||
+	if created.ID.ValueString() != "fc-1" || created.Audience.ValueString() != testAudience || len(created.Claims.Elements()) != 2 ||
 		created.Subject.ValueString() != testGitHubSubject || created.Description.ValueString() != "prod deploy" {
 		t.Fatalf("state = %+v", created)
 	}
@@ -173,8 +182,11 @@ func TestFederatedCredentialCreateThenReadIsStable(t *testing.T) {
 	if readResp.Diagnostics.HasError() {
 		t.Fatalf("read: %v", readResp.Diagnostics)
 	}
-	if again := readFC(t, readResp.State); again != created {
+	if again := readFC(t, readResp.State); !again.Claims.Equal(created.Claims) || again.Audience != created.Audience || again.ID != created.ID {
 		t.Fatalf("refresh changed state: %+v vs %+v", again, created)
+	}
+	if fake.sentBody["audience"] != testAudience || fake.sentBody["claims"] == nil {
+		t.Fatalf("create must send audience and claims, sent %v", fake.sentBody)
 	}
 }
 
@@ -221,6 +233,53 @@ func TestFederatedCredentialRefusalNamesTheCode(t *testing.T) {
 	}
 }
 
+func TestFederatedCredentialClaimsRefusalNamesTheCode(t *testing.T) {
+	fake := fakeFederatedControlPlane(t)
+	fake.refuse = "FEDERATED_CLAIMS_INSUFFICIENT"
+	_, _, resp := createFederatedCredential(t, fake)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("a refusal must be a diagnostic")
+	}
+	if got := resp.Diagnostics[0].Summary() + " " + resp.Diagnostics[0].Detail(); !strings.Contains(got, "FEDERATED_CLAIMS_INSUFFICIENT") {
+		t.Fatalf("diagnostic must carry the code, got %q", got)
+	}
+}
+
+func TestFederatedCredentialClaimsValidator(t *testing.T) {
+	claims := func(n int, key, value string) types.Map {
+		elems := map[string]attr.Value{}
+		for i := 0; i < n; i++ {
+			elems[fmt.Sprintf("k%d", i)] = types.StringValue("v")
+		}
+		if key != "" {
+			elems[key] = types.StringValue(value)
+		}
+		return types.MapValueMust(types.StringType, elems)
+	}
+	cases := []struct {
+		name string
+		v    types.Map
+		bad  bool
+	}{
+		{"one claim", claims(1, "", ""), false},
+		{"ten claims", claims(10, "", ""), false},
+		{"none", claims(0, "", ""), true},
+		{"eleven", claims(11, "", ""), true},
+		{"wildcard value", claims(0, "tid", "*"), true},
+		{"blank value", claims(0, "tid", ""), true},
+		{"space in key", claims(0, " tid", "x"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var resp fwvalidator.MapResponse
+			exactClaimsValidator{}.ValidateMap(context.Background(), fwvalidator.MapRequest{Path: path.Root("claims"), ConfigValue: c.v}, &resp)
+			if resp.Diagnostics.HasError() != c.bad {
+				t.Fatalf("refused=%v, want %v: %v", resp.Diagnostics.HasError(), c.bad, resp.Diagnostics)
+			}
+		})
+	}
+}
+
 func TestFederatedCredentialPlanRefusesInexactValues(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -254,11 +313,14 @@ func TestFederatedCredentialPlanRefusesInexactValues(t *testing.T) {
 
 func TestFederatedCredentialSchemaReplacesOnEveryArgument(t *testing.T) {
 	sch, _ := fcSchema(t, &federatedCredentialResource{})
-	for _, name := range []string{"service_principal_id", "issuer", "subject", "description"} {
+	for _, name := range []string{"service_principal_id", "issuer", "subject", "description", "audience"} {
 		attr := sch.Attributes[name].(schema.StringAttribute)
 		if len(attr.PlanModifiers) == 0 {
 			t.Errorf("%s must replace the credential", name)
 		}
+	}
+	if claims := sch.Attributes["claims"].(schema.MapAttribute); len(claims.PlanModifiers) == 0 || !claims.Required {
+		t.Error("claims must be required and replace the credential")
 	}
 }
 

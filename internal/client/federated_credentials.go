@@ -17,7 +17,7 @@ import (
 //
 // A refusal is an APIError whose Code is one of FEDERATED_ISSUER_NOT_TRUSTED,
 // FEDERATED_SUBJECT_NOT_EXACT, FEDERATED_SUBJECT_ALREADY_BOUND,
-// FEDERATED_CREDENTIAL_LIMIT, PRINCIPAL_IS_FEDERATED or RESOURCE_NOT_FOUND; its
+// FEDERATED_CREDENTIAL_LIMIT, FEDERATED_AUDIENCE_NOT_ALLOWED, FEDERATED_CLAIMS_INSUFFICIENT, PRINCIPAL_NOT_FEDERATED, PRINCIPAL_IS_FEDERATED or RESOURCE_NOT_FOUND; its
 // message carries the code and the problem detail.
 const federatedCredentialsSegment = "/federated-credentials"
 
@@ -28,18 +28,21 @@ type FederatedCredential struct {
 	PrincipalID string `json:"principalId"`
 	Issuer      string `json:"issuer"`
 	Subject     string `json:"subject"`
-	// Audience is the audience the assertion must carry; empty when the realm no
-	// longer declares the issuer.
-	Audience    string  `json:"audience"`
-	Description *string `json:"description"`
-	CreatedAt   string  `json:"createdAt"`
+	// Audience is the audience the assertion must carry, as the credential states it.
+	Audience string `json:"audience"`
+	// Claims are the exact claims the assertion must carry besides issuer and subject.
+	Claims      map[string]string `json:"claims"`
+	Description *string           `json:"description"`
+	CreatedAt   string            `json:"createdAt"`
 }
 
 // FederatedCredentialInput is the body that binds a federated credential.
 type FederatedCredentialInput struct {
-	Issuer      string `json:"issuer"`
-	Subject     string `json:"subject"`
-	Description string `json:"description,omitempty"`
+	Issuer      string            `json:"issuer"`
+	Subject     string            `json:"subject"`
+	Audience    string            `json:"audience"`
+	Claims      map[string]string `json:"claims"`
+	Description string            `json:"description,omitempty"`
 }
 
 func (c *Client) federatedCredentialURL(principalID, credentialID string) string {

@@ -10,6 +10,13 @@ import (
 	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+// Bounds on the claims of a federated credential.
+const (
+	minFederatedClaims = 1
+	maxFederatedClaims = 10
 )
 
 // federatedIssuerScheme is the scheme an OIDC issuer starts with.
@@ -61,5 +68,41 @@ func (v exactValueValidator) ValidateString(_ context.Context, req validator.Str
 		fail("is matched exactly and must not contain any of " + federatedForbiddenRunes)
 	case v.scheme != "" && !strings.HasPrefix(value, v.scheme):
 		fail("must start with " + v.scheme)
+	}
+}
+
+// exactClaimsValidator bounds a claims map to 1..10 entries and holds each key
+// and value to the same exactness as a subject. The service judges them again.
+type exactClaimsValidator struct{}
+
+func (exactClaimsValidator) Description(context.Context) string {
+	return fmt.Sprintf("between %d and %d claims; each key and value exact, as for a subject", minFederatedClaims, maxFederatedClaims)
+}
+
+func (v exactClaimsValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (exactClaimsValidator) ValidateMap(ctx context.Context, req validator.MapRequest, resp *validator.MapResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	elements := req.ConfigValue.Elements()
+	if n := len(elements); n < minFederatedClaims || n > maxFederatedClaims {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid number of claims",
+			fmt.Sprintf("%s must hold between %d and %d claims; got %d.", req.Path, minFederatedClaims, maxFederatedClaims, n))
+	}
+	exact := exactValueValidator{}
+	for key, element := range elements {
+		var keyResp validator.StringResponse
+		exact.ValidateString(ctx, validator.StringRequest{Path: req.Path.AtMapKey(key), ConfigValue: types.StringValue(key)}, &keyResp)
+		resp.Diagnostics.Append(keyResp.Diagnostics...)
+		value, ok := element.(types.String)
+		if !ok {
+			continue
+		}
+		var valueResp validator.StringResponse
+		exact.ValidateString(ctx, validator.StringRequest{Path: req.Path.AtMapKey(key), ConfigValue: value}, &valueResp)
+		resp.Diagnostics.Append(valueResp.Diagnostics...)
 	}
 }

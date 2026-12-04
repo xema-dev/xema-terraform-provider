@@ -307,9 +307,10 @@ or key-order differences never show as drift.
 > `client_secret` and never changes in place (a different mode replaces the
 > principal), so existing configurations plan no change. The principal acts only
 > through `xema_federated_credential` resources: each binds one exact CI issuer
-> and subject (no wildcard). The issuer must be trusted in the realm's deployment
-> configuration, and the token's audience is the realm's (the credential's
-> `audience`). Import a credential by `<service_principal_id>/<credential_id>`;
+> and subject (no wildcard), plus an `audience` (the realm's federation audience, or
+> that audience followed by `/<suffix>`) and 1 to 10 exact `claims` that pin the
+> caller. The issuer must be trusted in the realm's deployment configuration, and
+> the pipeline requests its OIDC token for the credential's `audience`. Import a credential by `<service_principal_id>/<credential_id>`;
 > destroy withdraws it. See `docs/resources/federated_credential.md`.
 >
 > ```hcl
@@ -324,6 +325,11 @@ or key-order differences never show as drift.
 >   service_principal_id = xema_service_principal.deploy.id
 >   issuer               = "https://token.actions.githubusercontent.com"
 >   subject              = "repo:acme/billing:environment:prod"
+>   audience             = "<realm audience>/deploy" # the workflow requests its OIDC token for this audience
+>   claims = {
+>     repository_id       = "<repo id>"
+>     repository_owner_id = "<owner id>"
+>   }
 > }
 >
 > # Entra managed identity: the subject is the identity's object id
@@ -331,6 +337,8 @@ or key-order differences never show as drift.
 >   service_principal_id = xema_service_principal.deploy.id
 >   issuer               = "https://login.microsoftonline.com/<tenant>/v2.0"
 >   subject              = "<managed identity object id>"
+>   audience             = "<realm audience>"
+>   claims               = { tid = "<tenant id>" }
 > }
 > ```
 > **`xema_space`** updates `classification` in place; changing `ref`,
