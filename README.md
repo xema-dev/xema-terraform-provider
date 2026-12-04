@@ -307,8 +307,7 @@ or key-order differences never show as drift.
 > `client_secret` and never changes in place (a different mode replaces the
 > principal), so existing configurations plan no change. The principal acts only
 > through `xema_federated_credential` resources: each binds one exact CI issuer
-> and subject (no wildcard), plus an `audience` (the audience the realm declares for this issuer, or
-> that audience followed by `/` and more) and 1 to 10 exact `claims` that pin the
+> and subject (no wildcard), plus an `audience` (the exact value the realm declares for this issuer) and 1 to 10 exact `claims` that pin the
 > caller. The issuer must be trusted in the realm's deployment configuration, and
 > the pipeline requests its OIDC token for the credential's `audience`. Import a credential by `<service_principal_id>/<credential_id>`;
 > destroy withdraws it. See `docs/resources/federated_credential.md`.
@@ -325,7 +324,7 @@ or key-order differences never show as drift.
 >   service_principal_id = xema_service_principal.deploy.id
 >   issuer               = "https://token.actions.githubusercontent.com"
 >   subject              = "repo:acme/billing:environment:prod"
->   audience             = "<github audience the realm declares>/deploy" # the workflow requests its OIDC token for this audience
+>   audience             = "xema-store-publish" # the workflow requests its OIDC token for this audience
 >   claims = {
 >     repository_id       = "<repo id>"
 >     repository_owner_id = "<owner id>"
@@ -337,7 +336,7 @@ or key-order differences never show as drift.
 >   service_principal_id = xema_service_principal.deploy.id
 >   issuer               = "https://login.microsoftonline.com/<tenant>/v2.0"
 >   subject              = "<managed identity object id>"
->   audience             = "<entra audience the realm declares>" # no suffix: the token carries it as aud
+>   audience             = "<entra audience the realm declares>" # the value Entra puts in aud
 >   claims               = { oid = "<managed identity object id>" }
 > }
 > ```

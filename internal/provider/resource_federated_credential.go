@@ -97,9 +97,9 @@ func (r *federatedCredentialResource) Schema(_ context.Context, _ resource.Schem
 			},
 			"audience": schema.StringAttribute{
 				Required: true,
-				Description: "The audience the pipeline's token must carry: the audience the realm declares for this issuer, or that " +
-					"audience followed by `/` and more (for example `<audience>/<principal name>`; an Entra managed identity token carries the declared audience exactly, so give it no suffix). The service " +
-					"judges which are allowed (`FEDERATED_AUDIENCE_NOT_ALLOWED`). The pipeline must request its OIDC " +
+				Description: "The audience the pipeline's token must carry: the exact audience the realm declares for this issuer, " +
+					"with no suffix (for Entra, the value Entra puts in `aud`). The service " +
+					"refuses any other (`FEDERATED_AUDIENCE_NOT_ALLOWED`). The pipeline must request its OIDC " +
 					"token for this same audience.",
 				PlanModifiers: replace,
 				Validators:    []validator.String{exactValueValidator{}},
