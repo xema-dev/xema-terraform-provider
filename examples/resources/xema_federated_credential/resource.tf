@@ -11,9 +11,9 @@ resource "xema_federated_credential" "github_prod" {
   service_principal_id = xema_service_principal.deploy.id
   issuer               = "https://token.actions.githubusercontent.com"
   subject              = "repo:acme/billing:environment:prod"
-  # The realm's federation audience, or that audience followed by /<suffix>.
+  # The audience the realm declares for this issuer, or that audience followed by / and more.
   # The workflow requests its OIDC token for this same audience.
-  audience = "${var.realm_audience}/${xema_service_principal.deploy.name}"
+  audience = "${var.github_audience}/${xema_service_principal.deploy.name}"
   claims = {
     repository_id       = "123456789"
     repository_owner_id = "987654321"
@@ -26,8 +26,9 @@ resource "xema_federated_credential" "entra_mi" {
   service_principal_id = xema_service_principal.deploy.id
   issuer               = "https://login.microsoftonline.com/${var.tenant_id}/v2.0"
   subject              = var.managed_identity_object_id
-  audience             = var.realm_audience
+  # No suffix: an Entra v2 managed-identity token carries the declared app id as aud.
+  audience = var.entra_audience
   claims = {
-    tid = var.tenant_id
+    oid = var.managed_identity_object_id
   }
 }

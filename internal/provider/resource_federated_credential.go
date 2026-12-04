@@ -97,8 +97,8 @@ func (r *federatedCredentialResource) Schema(_ context.Context, _ resource.Schem
 			},
 			"audience": schema.StringAttribute{
 				Required: true,
-				Description: "The audience the pipeline's token must carry: the realm's federation audience, or that " +
-					"audience followed by `/<suffix>` (for example `<realm audience>/<principal name>`). The service " +
+				Description: "The audience the pipeline's token must carry: the audience the realm declares for this issuer, or that " +
+					"audience followed by `/` and more (for example `<audience>/<principal name>`; an Entra managed identity token carries the declared audience exactly, so give it no suffix). The service " +
 					"judges which are allowed (`FEDERATED_AUDIENCE_NOT_ALLOWED`). The pipeline must request its OIDC " +
 					"token for this same audience.",
 				PlanModifiers: replace,
@@ -109,7 +109,7 @@ func (r *federatedCredentialResource) Schema(_ context.Context, _ resource.Schem
 				ElementType: types.StringType,
 				Description: "Exact claims the token must carry besides issuer and subject, 1 to 10 entries; each key " +
 					"and value is matched byte for byte, with no wildcard. GitHub Actions: `repository_id` and " +
-					"`repository_owner_id`. Entra: `tid`, the tenant id. Too few claims to pin the caller is refused " +
+					"`repository_owner_id`. Entra: `oid`, the identity's object id. Too few claims to pin the caller is refused " +
 					"(`FEDERATED_CLAIMS_INSUFFICIENT`).",
 				PlanModifiers: []planmodifier.Map{mapplanmodifier.RequiresReplace()},
 				Validators:    []validator.Map{exactClaimsValidator{}},
