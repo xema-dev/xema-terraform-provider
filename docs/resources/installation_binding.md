@@ -5,7 +5,7 @@ installation-binding door. It is managed as the signed-in owner: the provider to
 user token (not a service principal's) from the installation's home realm, and the door's refusal is shown as sent. It
 needs the provider's `api_base_url`; it sends no org header and works with or without `org`. A bind that already stands
 with the same terms is adopted (the apply warns), so apply converges; destroying the resource unbinds it. Changing
-`until` replaces the binding (unbind, then bind), so changing it on the only durable Owner is refused: bind another
+`until` to another instant replaces the binding (unbind, then bind), so changing it on the only durable Owner is refused: bind another
 Owner first. Do not use `create_before_destroy` on it: the same key would conflict. The installation always keeps at
 least one durable Installation Owner (an Owner without `until`).
 
@@ -45,7 +45,7 @@ resource "xema_installation_binding" "admin_linus" {
 ### Optional
 
 - `role` (String) `installation_owner` (default) or `installation_admin`. A change replaces the binding.
-- `until` (String) RFC 3339 timestamp the binding ends at; unset for no end. The door answers 409 for other terms on a live key, so a change replaces the binding.
+- `until` (String) RFC 3339 timestamp the binding ends at; unset for no end. The door answers 409 for other terms on a live key, so a change to another instant replaces the binding; the same instant written another way (another offset) is no change.
 
 ### Read-Only
 

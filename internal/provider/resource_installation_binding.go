@@ -106,6 +106,28 @@ func (rfc3339Validator) ValidateString(_ context.Context, req validator.StringRe
 	}
 }
 
+// untilReplaceIf plans a replacement only when `until` names another instant (or
+// is set or unset). The same instant written another way, after an import or a
+// reformat by the door, is an in-place update that never calls the door: a
+// replace is unbind and bind, which the door refuses on the only durable Owner.
+func untilReplaceIf() planmodifier.String {
+	return stringplanmodifier.RequiresReplaceIf(
+		func(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+			resp.RequiresReplace = !sameUntil(req.StateValue, req.PlanValue)
+		},
+		"Requires replacement when `until` is another instant.",
+		"Requires replacement when `until` is another instant.",
+	)
+}
+
+// sameUntil reports whether two `until` values are both unset or name the same instant.
+func sameUntil(a, b types.String) bool {
+	if a.IsNull() || b.IsNull() {
+		return a.IsNull() && b.IsNull()
+	}
+	return sameInstant(a.ValueString(), b.ValueString())
+}
+
 func (r *installationBindingResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_installation_binding"
 }
@@ -148,9 +170,10 @@ func (r *installationBindingResource) Schema(_ context.Context, _ resource.Schem
 			"until": schema.StringAttribute{
 				Optional: true,
 				Description: "RFC 3339 timestamp the binding ends at; unset for no end. The door answers 409 for other " +
-					"terms on a live key, so a change replaces the binding.",
+					"terms on a live key, so a change to another instant replaces the binding; the same instant written " +
+					"another way (another offset) is no change.",
 				Validators:    []validator.String{rfc3339Validator{}},
-				PlanModifiers: replace,
+				PlanModifiers: []planmodifier.String{untilReplaceIf()},
 			},
 			"binding_id": schema.StringAttribute{
 				Computed:      true,

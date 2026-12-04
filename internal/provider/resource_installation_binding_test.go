@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -340,5 +341,59 @@ func TestInstallationBindingConfiguresInOperatorMode(t *testing.T) {
 	r.Configure(context.Background(), resource.ConfigureRequest{ProviderData: cfg.ResourceData}, &resp)
 	if resp.Diagnostics.HasError() || r.client == nil {
 		t.Fatalf("resource configure: %v", resp.Diagnostics)
+	}
+}
+
+// The same instant written another way is no replacement and no door call: a
+// replace is unbind and bind, which the door refuses on the only durable Owner.
+func TestInstallationBindingUntilSameInstantIsNoReplace(t *testing.T) {
+	ctx := context.Background()
+	srv := gatewayInstallationServer(t, map[string]map[string]any{}, false)
+	r := newInstallationBindingResource(srv)
+	sch := schemaOf(t, r)
+
+	base := installationBindingPlan("installation_owner", "user:u-1", "2027-01-01T00:00:00Z")
+	base.ID = types.StringValue("installation_owner/user:u-1")
+	base.BindingID, base.CreatedBy, base.CreatedAt = types.StringValue("b-1"), types.StringValue("user:o"), types.StringValue("2026-01-01T00:00:00Z")
+	replaces := func(planUntil types.String) bool {
+		planned := base
+		planned.Until = planUntil
+		req := planmodifier.StringRequest{
+			State:       stateFrom(t, sch, base),
+			Plan:        tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, planned).Raw},
+			StateValue:  base.Until,
+			PlanValue:   planUntil,
+			ConfigValue: planUntil,
+		}
+		resp := planmodifier.StringResponse{PlanValue: planUntil}
+		untilReplaceIf().PlanModifyString(ctx, req, &resp)
+		return resp.RequiresReplace
+	}
+	if replaces(types.StringValue("2027-01-01T01:00:00+01:00")) {
+		t.Error("the same instant in another offset must plan no replacement")
+	}
+	if !replaces(types.StringValue("2027-01-02T00:00:00Z")) || !replaces(types.StringNull()) {
+		t.Error("another instant, or unset against set, must replace")
+	}
+
+	// Update is the plan to state copy and calls no door route.
+	state := base
+	plan := state
+	plan.Until = types.StringValue("2027-01-01T01:00:00+01:00")
+	resp := resource.UpdateResponse{State: stateFrom(t, sch, state)}
+	r.Update(ctx, resource.UpdateRequest{
+		Plan:  tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, plan).Raw},
+		State: stateFrom(t, sch, state),
+	}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("update: %v", resp.Diagnostics)
+	}
+	var got installationBindingModel
+	resp.State.Get(ctx, &got)
+	if got.Until.ValueString() != "2027-01-01T01:00:00+01:00" {
+		t.Errorf("until = %q, want the configured form", got.Until.ValueString())
+	}
+	if n := len(srv.called(http.MethodPut)) + len(srv.called(http.MethodPost)) + len(srv.called(http.MethodGet)); n != 0 {
+		t.Errorf("update called the door %d times", n)
 	}
 }
