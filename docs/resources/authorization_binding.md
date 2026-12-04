@@ -6,9 +6,12 @@ environment, optionally until a time, optionally conditioned (`where`) and narro
 
 ## Authority
 
-- The credential running Terraform must be a **person's token**: an administrator who may confer the binding. The
-  door judges that credential and refuses a service token, so there is no "pipeline token" for bindings. A pipeline
-  runs Terraform with an administrator's short-lived credential.
+- The credential running Terraform is a **person's token** (an administrator who may confer the binding) or an
+  **org service principal's own token** (a pipeline, with `org` set to the principal's own organization). The door
+  judges either the same way: it binds a role only when every operation the role grants is one the credential's own
+  bindings hold and may delegate. A service principal's token that acts for someone else, or names another
+  organization, is refused.
+- On a service principal's token, name the principal to bind by `principal = { kind, ref }` (its id), never by name.
 - The organization and the authority come only from that credential. The resource has no org or authority field.
 - A refusal by the door (403, for example `BINDING_AUTHORITY_NOT_ADMITTED` or `TOKEN_CLASS_NOT_PERMITTED`) is final:
   the error shows its code and message, and Terraform does not retry or fall back.
