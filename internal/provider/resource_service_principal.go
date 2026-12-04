@@ -260,8 +260,12 @@ func (r *servicePrincipalResource) Schema(_ context.Context, _ resource.SchemaRe
 					"`xema_federated_credential` resources. It never changes: a different mode replaces the principal. " +
 					"A federated principal has no `client_id`, `client_secret`, `token_endpoint`, `credential_revision` " +
 					"or `audience`, and refuses `rotation_trigger` and `rotation_overlap_seconds`.",
-				PlanModifiers: replace,
-				Validators:    []validator.String{authenticationValidator{}},
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplaceIf(replaceOnAuthenticationChange,
+						"A different authentication mode is a different principal.",
+						"A different authentication mode is a different principal."),
+				},
+				Validators: []validator.String{authenticationValidator{}},
 			},
 			"rotation_trigger": schema.StringAttribute{
 				Optional: true,
@@ -361,6 +365,17 @@ func (r *servicePrincipalResource) ModifyPlan(ctx context.Context, req resource.
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("token_endpoint"), state.TokenEndpoint)...)
 	}
 	set("credential_revision", state.CredentialRevision)
+}
+
+// replaceOnAuthenticationChange replaces the principal only when the state holds
+// a mode and the plan names another. State written before the attribute existed
+// holds none (null), and a plan before the first refresh must not replace that
+// principal and revoke its secret: the next read fills the mode in.
+func replaceOnAuthenticationChange(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	if req.StateValue.IsNull() || req.StateValue.IsUnknown() || req.PlanValue.IsUnknown() {
+		return
+	}
+	resp.RequiresReplace = !req.StateValue.Equal(req.PlanValue)
 }
 
 // planFederatedNulls plans every credential attribute of a federated principal

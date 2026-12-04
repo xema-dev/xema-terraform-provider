@@ -11,8 +11,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	fwvalidator "github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -403,5 +406,56 @@ func TestServicePrincipalWithoutAuthenticationPlansEmptyAgainstClientSecret(t *t
 	}
 	if planned.ClientSecret != prior.ClientSecret || planned.ClientID != prior.ClientID {
 		t.Fatal("the credential must stay as in state")
+	}
+}
+
+func TestAuthenticationReplacesOnlyWhenAKnownPriorModeChanges(t *testing.T) {
+	cases := []struct {
+		name        string
+		state, plan types.String
+		replace     bool
+	}{
+		{"null prior, client_secret plan", types.StringNull(), types.StringValue("client_secret"), false},
+		{"null prior, federated plan", types.StringNull(), types.StringValue("federated"), false},
+		{"unknown prior", types.StringUnknown(), types.StringValue("federated"), false},
+		{"same mode", types.StringValue("client_secret"), types.StringValue("client_secret"), false},
+		{"client_secret to federated", types.StringValue("client_secret"), types.StringValue("federated"), true},
+		{"federated to client_secret", types.StringValue("federated"), types.StringValue("client_secret"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var resp stringplanmodifier.RequiresReplaceIfFuncResponse
+			replaceOnAuthenticationChange(context.Background(), planmodifier.StringRequest{StateValue: c.state, PlanValue: c.plan}, &resp)
+			if resp.RequiresReplace != c.replace {
+				t.Fatalf("replace = %v, want %v", resp.RequiresReplace, c.replace)
+			}
+		})
+	}
+}
+
+func TestServicePrincipalDataSourceReportsAFederatedPrincipal(t *testing.T) {
+	fake := fakeFederatedControlPlane(t)
+	_, created := createFederatedPrincipal(t, fake)
+	if created.Diagnostics.HasError() {
+		t.Fatalf("create: %v", created.Diagnostics)
+	}
+	d := &servicePrincipalDataSource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
+	var sr datasource.SchemaResponse
+	d.Schema(context.Background(), datasource.SchemaRequest{}, &sr)
+	obj := sr.Schema.Type().TerraformType(context.Background()).(tftypes.Object)
+	vals := map[string]tftypes.Value{}
+	for name, typ := range obj.AttributeTypes {
+		vals[name] = tftypes.NewValue(typ, nil)
+	}
+	vals["id"] = tfStr("sp-f")
+	resp := datasource.ReadResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
+	d.Read(context.Background(), datasource.ReadRequest{Config: tfsdk.Config{Schema: sr.Schema, Raw: tftypes.NewValue(obj, vals)}}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("read: %v", resp.Diagnostics)
+	}
+	var got servicePrincipalDataModel
+	resp.State.Get(context.Background(), &got)
+	if got.Authentication.ValueString() != authenticationFederated || !got.ClientID.IsNull() || !got.TokenEndpoint.IsNull() || !got.CredentialRevision.IsNull() {
+		t.Fatalf("data = %+v", got)
 	}
 }
