@@ -37,12 +37,32 @@ provider "xema" {
 
 ### A pipeline's service-principal token
 
-A pipeline can apply `xema_biome_install` with its own service-principal token
+A pipeline can apply some resources with its own service-principal token
 instead of a person's: set `org` (the provider sends it as `X-Xema-Org-Id`) and
 pass the token through `XEMA_TOKEN` from the pipeline's secret store, never in
-the configuration. The control plane admits it for biome installs only; every
-other kind still needs an org-admin person token, and assigning roles refuses a
-service token by design. The service needs two grants in that org:
+the configuration. The control plane's service lane admits it for
+`xema_biome_install`, `xema_org_setting`, `xema_credential_binding`,
+`xema_credential_default` and `xema_authorization_binding`; any other resource
+needs an org-admin person token. For each verb the principal must hold, through
+a role binding in the org (never a lend), every operation that verb reaches;
+without one the control plane refuses it 403
+`service-principal-lacks-receiving-operation`, naming the operation.
+
+For `xema_authorization_binding` the principal needs:
+
+- create: `authorization:binding.create@1` and `authorization:role-definition.org.list@1`;
+- read (refresh): `authorization:binding.list@1` and `authorization:binding.get@1`;
+- destroy: `authorization:binding.get@1` and `authorization:binding.end@1`.
+
+`binding.create` and `binding.end` are guarded (manage-permissions) actions, so
+the role's clause for them carries `where = { access = ["manage-permissions"] }`.
+Beyond that gate, the binding door judges every create AND destroy by the
+principal's own holdings: it may bind or unbind a role, or a capability, only
+when every operation it grants is one the principal's own bindings hold and may
+delegate; otherwise it is refused 403 `CONFERRAL_NOT_COVERED`, naming the
+operations.
+
+For `xema_biome_install` the service needs two grants in that org:
 
 - `biome:install@1`, to be admitted at all (without it the install is refused
   with `service-principal-lacks-install`). It is an admin-access action, so its
@@ -247,8 +267,8 @@ or key-order differences never show as drift.
 > is the binding id (import with that), and destroying one that is already gone
 > succeeds. `role_id`, `subject_kind` and `subject_ref` are retired (400
 > `ROLE_ASSIGNMENT_SPEC_FIELD_RETIRED`). The credential running Terraform must
-> be a person's (an org admin who may confer the role): the route refuses a
-> service token by design, so a pipeline never assigns roles, its own included.
+> be a person's (an org admin who may confer the role): this deprecated kind refuses a
+> service token. A pipeline assigns roles with `xema_authorization_binding`.
 > **`xema_standing_grant`** writes a standing capability grant (for example a service principal's
 > `biome:install@1`) with `subject_kind`, `subject_ref`, `capability`, `environment`, a write-only
 > `reason` (Terraform 1.11+), and optional `where` and `credential_binding_id`. It calls the
@@ -264,8 +284,10 @@ or key-order differences never show as drift.
 > (`target_kind`, `definition_id` or `capability`, `principal = { kind, ref }`), with
 > optional `scope_ref`, `environment_ref`, `until`, `where` and `except`. Every attribute
 > replaces it (destroy, then create: a grant gap). A create never adopts a live binding:
-> the 409 names its id; import it. A person's administrator credential is required, and a
-> pipeline runs Terraform with an administrator's short-lived credential. See
+> the 409 names its id; import it. The credential is a person's administrator token, or an
+> org service principal's own token (a pipeline, see "A pipeline's service-principal
+> token" for the operations it must hold): either may bind or unbind only what its own
+> bindings hold and may delegate, and anything else is refused 403. See
 > `docs/resources/authorization_binding.md`.
 > **`xema_guardrail`** narrows what roles confer: `effect` (`deny`, `ask`, `cap` or `require`; `cap` is a
 > boundary, there is no boundary resource), `applies` (`actions`, optional `principals`, `subject_kind`,

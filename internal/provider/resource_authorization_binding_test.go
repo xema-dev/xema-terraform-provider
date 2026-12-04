@@ -529,3 +529,26 @@ func TestAuthorizationBindingValidateConfig(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthorizationBindingForbiddenHintNamesWhatTheRefusalAsks(t *testing.T) {
+	cases := map[string]string{
+		"service-principal-lacks-receiving-operation": "through a role binding",
+		"CONFERRAL_NOT_COVERED":                       "may delegate",
+		"TOKEN_CLASS_NOT_PERMITTED":                   "authority to grant",
+	}
+	for code, want := range cases {
+		fake := fakeBindingControlPlane(t)
+		fake.refuseStatus = http.StatusForbidden
+		fake.refuseBody = map[string]any{"code": code, "message": "refused"}
+		_, resp := createBinding(t, fake, bindingPlan("team-1", "", ""))
+		if !resp.Diagnostics.HasError() {
+			t.Fatalf("%s: a 403 must fail the create", code)
+		}
+		if detail := resp.Diagnostics.Errors()[0].Detail(); !strings.Contains(detail, want) || !strings.Contains(detail, code) {
+			t.Errorf("%s: detail = %q, want it to contain %q", code, detail, want)
+		}
+	}
+	if strings.Contains(forbiddenHint("service-principal-lacks-receiving-operation"), "delegate") {
+		t.Error("the gate's refusal must not blame delegable holdings")
+	}
+}

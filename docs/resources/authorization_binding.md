@@ -6,9 +6,23 @@ environment, optionally until a time, optionally conditioned (`where`) and narro
 
 ## Authority
 
-- The credential running Terraform must be a **person's token**: an administrator who may confer the binding. The
-  door judges that credential and refuses a service token, so there is no "pipeline token" for bindings. A pipeline
-  runs Terraform with an administrator's short-lived credential.
+- The credential running Terraform is a **person's token** (an administrator who may confer the binding) or an
+  **org service principal's own token** (a pipeline, with `org` set to the principal's own organization). A service
+  principal's token that acts for someone else, or names another organization, is refused.
+- A service principal is first gated by the control plane: it must hold, through a role binding in the org (never a
+  lend), every operation the verb reaches, or it is refused 403 `service-principal-lacks-receiving-operation`, naming
+  the operation:
+  - create: `authorization:binding.create@1` and `authorization:role-definition.org.list@1`;
+  - read (refresh): `authorization:binding.list@1` and `authorization:binding.get@1`;
+  - destroy: `authorization:binding.get@1` and `authorization:binding.end@1`.
+
+  `binding.create` and `binding.end` are guarded (manage-permissions) actions, so the role's clause for them carries
+  `where = { access = ["manage-permissions"] }`.
+- The binding door then judges every create and every destroy, for a role or a capability target, by the credential's
+  own holdings: it binds or unbinds only what every operation granted is one those holdings hold and may delegate,
+  else 403 `CONFERRAL_NOT_COVERED`, naming the operations.
+- An org service principal is named as a principal by `principal = { kind = "subject", ref = "service-principal:<id>" }`
+  (its identity id; the door also accepts `service:<id>` and stores the `service-principal:` form).
 - The organization and the authority come only from that credential. The resource has no org or authority field.
 - A refusal by the door (403, for example `BINDING_AUTHORITY_NOT_ADMITTED` or `TOKEN_CLASS_NOT_PERMITTED`) is final:
   the error shows its code and message, and Terraform does not retry or fall back.

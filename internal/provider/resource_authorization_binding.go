@@ -99,9 +99,9 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 		Description: "One role definition or one capability bound to one principal in the organization, optionally at a " +
 			"scope and in an environment, optionally until a time, optionally conditioned (`where`) and narrowed " +
 			"(`except`). Managed through authorization-api's bindings via the control plane, with the credential " +
-			"running Terraform: the route accepts a person's token only, so an administrator runs it (a pipeline " +
-			"runs Terraform with an administrator's short-lived credential). The door judges the credential's " +
-			"authority; a refusal (403) is final. A binding cannot be updated, so any change replaces it: the old " +
+			"running Terraform: an administrator's token, or an org service principal's own token (a pipeline). " +
+			"The door judges the credential's authority the same way for both: it binds only what the credential's " +
+			"own bindings hold and may delegate; a refusal (403) is final. A binding cannot be updated, so any change replaces it: the old " +
 			"binding is ended before the new one is created, and the principal has no grant in between. " +
 			"A create never adopts a binding that already stands (409); import it by binding id.",
 		Attributes: map[string]schema.Attribute{
@@ -432,8 +432,7 @@ func bindingError(err error, summary string, target string) (string, string, *pa
 		switch apiErr.Status {
 		case 403:
 			return "The configured credential may not grant this", fmt.Sprintf(
-				"The door refused the binding (%s): %s. This is final and is not retried; a person's administrator credential "+
-					"with the authority to grant it must run Terraform.", apiErr.Code, apiErr.Text()), nil
+				"The binding was refused (%s): %s. This is final and is not retried. %s", apiErr.Code, apiErr.Text(), forbiddenHint(apiErr.Code)), nil
 		case 404:
 			if target != "" {
 				p := path.Root(target)
@@ -572,4 +571,18 @@ func (r *authorizationBindingResource) MoveState(ctx context.Context) []resource
 			resp.Diagnostics.Append(resp.TargetState.Set(ctx, &moved)...)
 		},
 	}}
+}
+
+// forbiddenHint names what a 403 asks of the credential: the control plane's
+// gate wants the operation held through a role binding; the door's coverage
+// wants the credential's own holdings to cover and delegate what it grants.
+func forbiddenHint(code string) string {
+	switch code {
+	case "service-principal-lacks-receiving-operation":
+		return "The service principal must hold the named operation through a role binding in the organization."
+	case "CONFERRAL_NOT_COVERED":
+		return "The credential's own bindings must hold, and may delegate, every operation the binding grants or ends."
+	default:
+		return "Run Terraform with a credential that has the authority to grant it."
+	}
 }
