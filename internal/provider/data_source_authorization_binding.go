@@ -41,9 +41,10 @@ func (d *authorizationBindingDataSource) Schema(_ context.Context, _ datasource.
 		Description: "Look up an existing live authorization binding by its binding id.",
 		Attributes: map[string]schema.Attribute{
 			"id":              schema.StringAttribute{Required: true, Description: "The binding id (the control-plane physical id)."},
-			"target_kind":     computedString("`role` or `capability`."),
+			"target_kind":     computedString("`role`, `named` or `capability`."),
 			"definition_id":   computedString("Id of the bound role definition (role bindings)."),
 			"capability":      computedString("The bound capability (capability bindings)."),
+			"role_name":       computedString("The bound role's name, `<domain>:<role>` (named bindings)."),
 			"scope_ref":       computedString("Scope the binding is held at."),
 			"environment_ref": computedString("Environment the binding is held in; null for every environment."),
 			"until":           computedString("RFC 3339 end of the binding; null for none."),

@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -36,6 +37,10 @@ type bindingServer struct {
 	refuseStatus int
 	refuseBody   map[string]any
 	deletes      int
+	// offered is the role names a biome installed in the org offers; resolvable answers 422 for any other.
+	offered map[string]bool
+	// resolvableChecks is the specs the resolvable check was asked about.
+	resolvableChecks []map[string]any
 }
 
 // fakeBindingControlPlane answers as the authorization-binding kind does: the
@@ -48,6 +53,25 @@ func fakeBindingControlPlane(t *testing.T) *bindingServer {
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := strings.TrimPrefix(r.URL.Path, base+"/")
 		switch {
+		case r.Method == http.MethodPost && r.URL.Path == base+"/resolvable":
+			var body struct {
+				Spec map[string]any `json:"spec"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			fake.resolvableChecks = append(fake.resolvableChecks, body.Spec)
+			name, _ := body.Spec["roleName"].(string)
+			if name == "" || fake.offered[name] {
+				w.WriteHeader(http.StatusNoContent)
+				return
+			}
+			domain, role, _ := strings.Cut(name, ":")
+			w.WriteHeader(http.StatusUnprocessableEntity)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"code": "ROLE_NAME_UNRESOLVED",
+				"message": "Role \"" + role + "\" of biome \"" + domain + "\" (" + name + ") is not offered in organization org-1: " +
+					"no biome installed in it declares that role. Install the biome, or name a role it declares.",
+				"roleName": name, "biome": domain, "role": role,
+			})
 		case r.Method == http.MethodPost && r.URL.Path == base:
 			if fake.refuseStatus != 0 {
 				w.WriteHeader(fake.refuseStatus)
@@ -116,6 +140,7 @@ func bindingPlan(principalRef, where, until string) authorizationBindingModel {
 		TargetKind:      types.StringValue("role"),
 		DefinitionID:    types.StringValue("ckrole1"),
 		Capability:      types.StringNull(),
+		RoleName:        types.StringNull(),
 		Principal:       &authorizationBindingPrincipalModel{Kind: types.StringValue("team"), Ref: types.StringValue(principalRef)},
 		ScopeRef:        types.StringUnknown(),
 		EnvironmentRef:  types.StringNull(),
@@ -455,7 +480,7 @@ func TestAuthorizationBindingUpdateIsRefused(t *testing.T) {
 
 func TestAuthorizationBindingSchemaReplacesOnEveryUserField(t *testing.T) {
 	sch, _ := bindingSchema(t, &authorizationBindingResource{})
-	for _, name := range []string{"target_kind", "definition_id", "capability", "environment_ref", "until", "scope_ref", "where"} {
+	for _, name := range []string{"target_kind", "definition_id", "capability", "role_name", "environment_ref", "until", "scope_ref", "where"} {
 		attr, ok := sch.Attributes[name].(schema.StringAttribute)
 		if !ok || len(attr.PlanModifiers) == 0 {
 			t.Errorf("%s must replace the resource", name)
@@ -550,5 +575,176 @@ func TestAuthorizationBindingForbiddenHintNamesWhatTheRefusalAsks(t *testing.T) 
 	}
 	if strings.Contains(forbiddenHint("service-principal-lacks-receiving-operation"), "delegate") {
 		t.Error("the gate's refusal must not blame delegable holdings")
+	}
+}
+
+// namedPlan is the plan of a binding of the installed biome role roleName to team principalRef.
+func namedPlan(principalRef, roleName string) authorizationBindingModel {
+	m := bindingPlan(principalRef, "", "")
+	m.TargetKind = types.StringValue(bindingTargetNamed)
+	m.DefinitionID = types.StringNull()
+	m.RoleName = types.StringValue(roleName)
+	return m
+}
+
+func TestAuthorizationBindingNamedRoleIsSentAndReadsBack(t *testing.T) {
+	fake := fakeBindingControlPlane(t)
+	r, resp := mustCreateBinding(t, fake, namedPlan("team-1", "field-reporting:finance-manager"))
+	if fake.sent["targetKind"] != "named" || fake.sent["roleName"] != "field-reporting:finance-manager" {
+		t.Errorf("target = %#v", fake.sent)
+	}
+	if _, ok := fake.sent["definitionId"]; ok {
+		t.Errorf("a named binding sends no definitionId: %#v", fake.sent)
+	}
+	var got authorizationBindingModel
+	_ = resp.State.Get(context.Background(), &got)
+	if got.RoleName.ValueString() != "field-reporting:finance-manager" || !got.DefinitionID.IsNull() || got.TargetKind.ValueString() != "named" {
+		t.Errorf("state = %#v", got)
+	}
+	before := resp.State.Raw.Copy()
+	readResp, _ := readBinding(t, r, resp.State)
+	if !readResp.State.Raw.Equal(before) {
+		t.Error("a read-back of an unchanged named binding must not change state")
+	}
+}
+
+// modifyBindingPlan runs ModifyPlan for plan over state (nil for a new binding), with requiresReplace as the
+// attribute plan modifiers left it.
+func modifyBindingPlan(t *testing.T, r *authorizationBindingResource, state *tfsdk.State, plan authorizationBindingModel, requiresReplace bool) resource.ModifyPlanResponse {
+	t.Helper()
+	ctx := context.Background()
+	sch, obj := bindingSchema(t, r)
+	p := tfsdk.Plan{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
+	if diags := p.Set(ctx, &plan); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
+	st := tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
+	if state != nil {
+		st = *state
+	}
+	resp := resource.ModifyPlanResponse{Plan: p}
+	if requiresReplace {
+		resp.RequiresReplace = path.Paths{path.Root("role_name")}
+	}
+	r.ModifyPlan(ctx, resource.ModifyPlanRequest{Config: tfsdk.Config{Schema: sch, Raw: p.Raw}, Plan: p, State: st}, &resp)
+	return resp
+}
+
+func TestAuthorizationBindingPlanFailsForARoleNoInstalledBiomeOffers(t *testing.T) {
+	fake := fakeBindingControlPlane(t)
+	fake.offered = map[string]bool{"field-reporting:finance-manager": true}
+	r := newBindingResource(fake)
+
+	resp := modifyBindingPlan(t, r, nil, namedPlan("team-1", "field-reporting:no-such-role"), false)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("an unknown role must fail the plan")
+	}
+	e := resp.Diagnostics.Errors()[0]
+	if e.Summary() != "Role name does not resolve" || !strings.Contains(e.Detail(), "ROLE_NAME_UNRESOLVED") ||
+		!strings.Contains(e.Detail(), `biome "field-reporting"`) || !strings.Contains(e.Detail(), `"no-such-role"`) {
+		t.Errorf("diagnostic must name the biome and the role: %q / %q", e.Summary(), e.Detail())
+	}
+	if got := fake.resolvableChecks[0]; got["targetKind"] != "named" || got["roleName"] != "field-reporting:no-such-role" {
+		t.Errorf("resolvable asked about %#v", got)
+	}
+
+	resp = modifyBindingPlan(t, r, nil, namedPlan("team-1", "no-such-biome:finance-manager"), false)
+	if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), `biome "no-such-biome"`) {
+		t.Errorf("an unknown biome must fail the plan, naming it: %v", resp.Diagnostics)
+	}
+
+	if resp := modifyBindingPlan(t, r, nil, namedPlan("team-1", "field-reporting:finance-manager"), false); resp.Diagnostics.HasError() {
+		t.Errorf("an offered role plans: %v", resp.Diagnostics)
+	}
+}
+
+func TestAuthorizationBindingPlanAsksOnlyWhenTheBindingIsCreated(t *testing.T) {
+	fake := fakeBindingControlPlane(t)
+	fake.offered = map[string]bool{"field-reporting:finance-manager": true}
+	r, createResp := mustCreateBinding(t, fake, namedPlan("team-1", "field-reporting:finance-manager"))
+	var planned authorizationBindingModel
+	_ = createResp.State.Get(context.Background(), &planned)
+
+	// The biome is uninstalled: the standing binding grants nothing and stays; an unchanged plan does not fail.
+	fake.offered = map[string]bool{}
+	if resp := modifyBindingPlan(t, r, &createResp.State, planned, false); resp.Diagnostics.HasError() || len(fake.resolvableChecks) != 0 {
+		t.Errorf("an unchanged binding must not be checked: %v, %d checks", resp.Diagnostics, len(fake.resolvableChecks))
+	}
+	// A replacement creates a binding, so it is checked.
+	if resp := modifyBindingPlan(t, r, &createResp.State, planned, true); !resp.Diagnostics.HasError() {
+		t.Error("a replacement naming a role no biome offers must fail the plan")
+	}
+}
+
+func TestAuthorizationBindingPlanDoesNotCheckOtherTargets(t *testing.T) {
+	fake := fakeBindingControlPlane(t)
+	if resp := modifyBindingPlan(t, newBindingResource(fake), nil, bindingPlan("team-1", "", ""), false); resp.Diagnostics.HasError() || len(fake.resolvableChecks) != 0 {
+		t.Errorf("a definition binding is not checked by name: %v, %d checks", resp.Diagnostics, len(fake.resolvableChecks))
+	}
+}
+
+func TestAuthorizationBindingPlanCheckOnAnOlderControlPlaneWarns(t *testing.T) {
+	srv := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(srv.Close)
+	r := &authorizationBindingResource{client: client.New(srv.URL, "org-1", "tok", srv.Client())}
+	resp := modifyBindingPlan(t, r, nil, namedPlan("team-1", "field-reporting:finance-manager"), false)
+	if resp.Diagnostics.HasError() || len(resp.Diagnostics.Warnings()) != 1 {
+		t.Errorf("a control plane without the check leaves the door to judge, with a warning: %v", resp.Diagnostics)
+	}
+}
+
+func TestAuthorizationBindingCreateNamingAnUnresolvedRoleIsAnAttributeError(t *testing.T) {
+	fake := fakeBindingControlPlane(t)
+	fake.refuseStatus = http.StatusUnprocessableEntity
+	fake.refuseBody = map[string]any{"code": "ROLE_NAME_UNRESOLVED", "message": "Role \"x\" of biome \"y\" (y:x) is not offered", "biome": "y", "role": "x"}
+	_, resp := createBinding(t, fake, namedPlan("team-1", "y:x"))
+	if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != "Role name does not resolve" {
+		t.Errorf("diagnostics = %v", resp.Diagnostics)
+	}
+}
+
+func TestAuthorizationBindingValidateConfigNamedRole(t *testing.T) {
+	ctx := context.Background()
+	r := &authorizationBindingResource{}
+	sch, obj := bindingSchema(t, r)
+	str := func(v any) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	cases := []struct {
+		name       string
+		roleName   any
+		definition any
+		wantErr    string
+	}{
+		{"a biome role by name", "field-reporting:finance-manager", nil, ""},
+		{"named needs role_name", nil, nil, "Missing target"},
+		{"named refuses a definition", "field-reporting:finance-manager", "d1", "Conflicting target"},
+		{"not domain:role", "FinanceManager", nil, "Invalid role_name"},
+		{"no role", "field-reporting:", nil, "Invalid role_name"},
+		{"reserved domain", "builtin:admin", nil, "Invalid role_name"},
+		{"reserved hyphenated domain", "built-in:admin", nil, "Invalid role_name"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			attrs := map[string]tftypes.Value{}
+			for name, typ := range obj.AttributeTypes {
+				attrs[name] = tftypes.NewValue(typ, nil)
+			}
+			attrs["target_kind"] = str("named")
+			attrs["role_name"] = str(c.roleName)
+			attrs["definition_id"] = str(c.definition)
+			attrs["principal"] = tftypes.NewValue(obj.AttributeTypes["principal"], map[string]tftypes.Value{
+				"kind": str("team"), "ref": str("t1"),
+			})
+			resp := resource.ValidateConfigResponse{}
+			r.ValidateConfig(ctx, resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: sch, Raw: tftypes.NewValue(obj, attrs)}}, &resp)
+			if c.wantErr == "" {
+				if resp.Diagnostics.HasError() {
+					t.Errorf("errors = %v", resp.Diagnostics)
+				}
+				return
+			}
+			if !resp.Diagnostics.HasError() || resp.Diagnostics.Errors()[0].Summary() != c.wantErr {
+				t.Errorf("errors = %v, want %q", resp.Diagnostics, c.wantErr)
+			}
+		})
 	}
 }

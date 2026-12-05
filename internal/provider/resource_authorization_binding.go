@@ -9,7 +9,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"regexp"
 	"sort"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -33,6 +35,11 @@ const authorizationBindingKind = "authorization-binding"
 const (
 	bindingTargetRole       = "role"
 	bindingTargetCapability = "capability"
+	// bindingTargetNamed binds an installed biome's role by its name, `<domain>:<role>`, resolved live.
+	bindingTargetNamed = "named"
+
+	// roleNameUnresolvedCode is the 422 the control plane answers when no biome installed in the org offers the named role.
+	roleNameUnresolvedCode = "ROLE_NAME_UNRESOLVED"
 
 	// bindingAlreadyExistsCode is the 409 the control plane answers when a create would have adopted a live binding.
 	bindingAlreadyExistsCode = "AUTHORIZATION_BINDING_ALREADY_EXISTS"
@@ -43,8 +50,18 @@ const (
 )
 
 var (
-	bindingTargetKinds = []string{bindingTargetRole, bindingTargetCapability}
-	bindingPrincipals  = []string{"membership", "team", "subject", "principal_set"}
+	bindingTargetKinds = []string{bindingTargetRole, bindingTargetCapability, bindingTargetNamed}
+	// bindingTargetField is the one attribute each target kind names.
+	bindingTargetField = map[string]string{
+		bindingTargetRole:       "definition_id",
+		bindingTargetCapability: "capability",
+		bindingTargetNamed:      "role_name",
+	}
+	// namedRoleRefPattern is authorization-contracts' NAMED_ROLE_REF: a lower-case biome domain and a kebab-case role.
+	namedRoleRefPattern = regexp.MustCompile(`^[a-z][a-z0-9-]*:[a-z][a-z0-9]*(-[a-z0-9]+)*$`)
+	// reservedRoleDomains are the domains a role name may not take: built-in roles are named `builtin:<level>@<domain>`.
+	reservedRoleDomains = []string{"builtin", "built-in"}
+	bindingPrincipals   = []string{"membership", "team", "subject", "principal_set"}
 )
 
 var (
@@ -53,6 +70,7 @@ var (
 	_ resource.ResourceWithImportState    = (*authorizationBindingResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*authorizationBindingResource)(nil)
 	_ resource.ResourceWithMoveState      = (*authorizationBindingResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*authorizationBindingResource)(nil)
 )
 
 type authorizationBindingResource struct {
@@ -78,6 +96,7 @@ type authorizationBindingModel struct {
 	TargetKind      types.String                        `tfsdk:"target_kind"`
 	DefinitionID    types.String                        `tfsdk:"definition_id"`
 	Capability      types.String                        `tfsdk:"capability"`
+	RoleName        types.String                        `tfsdk:"role_name"`
 	Principal       *authorizationBindingPrincipalModel `tfsdk:"principal"`
 	ScopeRef        types.String                        `tfsdk:"scope_ref"`
 	EnvironmentRef  types.String                        `tfsdk:"environment_ref"`
@@ -96,7 +115,8 @@ func (r *authorizationBindingResource) Metadata(_ context.Context, req resource.
 func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	replace := []planmodifier.String{stringplanmodifier.RequiresReplace()}
 	resp.Schema = schema.Schema{
-		Description: "One role definition or one capability bound to one principal in the organization, optionally at a " +
+		Description: "One role definition, one installed biome's role by its name, or one capability bound to one " +
+			"principal in the organization, optionally at a " +
 			"scope and in an environment, optionally until a time, optionally conditioned (`where`) and narrowed " +
 			"(`except`). Managed through authorization-api's bindings via the control plane, with the credential " +
 			"running Terraform: an administrator's token, or an org service principal's own token (a pipeline). " +
@@ -111,10 +131,11 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 				PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()},
 			},
 			"target_kind": schema.StringAttribute{
-				Optional:      true,
-				Computed:      true,
-				Default:       stringdefault.StaticString(bindingTargetRole),
-				Description:   "What is bound: `role` (set `definition_id`, the default) or `capability` (set `capability`).",
+				Optional: true,
+				Computed: true,
+				Default:  stringdefault.StaticString(bindingTargetRole),
+				Description: "What is bound: `role` (set `definition_id`, the default), `named` (set `role_name`) or " +
+					"`capability` (set `capability`).",
 				PlanModifiers: replace,
 			},
 			"definition_id": schema.StringAttribute{
@@ -125,6 +146,15 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 			"capability": schema.StringAttribute{
 				Optional:      true,
 				Description:   "The capability to bind; with `target_kind = \"capability\"`.",
+				PlanModifiers: replace,
+			},
+			"role_name": schema.StringAttribute{
+				Optional: true,
+				Description: "An installed biome's role by its name, `<domain>:<role>` (for example " +
+					"`field-reporting:finance-manager`); with `target_kind = \"named\"`. The name is resolved live: the " +
+					"binding grants what the role grants now, grants nothing while no installed biome offers the role, " +
+					"and grants again when the biome is reinstalled. A plan that creates the binding fails when no biome " +
+					"installed in the organization offers the role.",
 				PlanModifiers: replace,
 			},
 			"principal": schema.SingleNestedAttribute{
@@ -202,12 +232,16 @@ func (r *authorizationBindingResource) Configure(_ context.Context, req resource
 // its one target ref, the principal kind, `where` as an object and the
 // `except` cap. The door stays the judge of everything else.
 func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var targetKind, definitionID, capability, principalKind types.String
+	var targetKind, principalKind types.String
 	var where jsontypes.Normalized
 	var except types.Set
+	targets := map[string]types.String{}
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("target_kind"), &targetKind)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("definition_id"), &definitionID)...)
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("capability"), &capability)...)
+	for _, field := range bindingTargetField {
+		var v types.String
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root(field), &v)...)
+		targets[field] = v
+	}
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("principal").AtName("kind"), &principalKind)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("where"), &where)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("except"), &except)...)
@@ -226,17 +260,21 @@ func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req r
 	} else if targetKind.IsUnknown() {
 		return
 	}
-	named, other, namedValue, otherValue := "definition_id", "capability", definitionID, capability
-	if kind == bindingTargetCapability {
-		named, other, namedValue, otherValue = "capability", "definition_id", capability, definitionID
+	named := bindingTargetField[kind]
+	for _, other := range sortedTargetFields() {
+		if other != named && known(targets[other]) {
+			resp.Diagnostics.AddAttributeError(path.Root(other), "Conflicting target",
+				fmt.Sprintf("target_kind %q takes %s, not %s.", kind, named, other))
+		}
 	}
-	if !otherValue.IsNull() && !otherValue.IsUnknown() {
-		resp.Diagnostics.AddAttributeError(path.Root(other), "Conflicting target",
-			fmt.Sprintf("target_kind %q takes %s, not %s.", kind, named, other))
-	}
-	if namedValue.IsNull() {
+	if targets[named].IsNull() {
 		resp.Diagnostics.AddAttributeError(path.Root(named), "Missing target",
 			fmt.Sprintf("target_kind %q requires %s.", kind, named))
+	}
+	if kind == bindingTargetNamed && known(targets[named]) {
+		if problem := roleNameProblem(targets[named].ValueString()); problem != "" {
+			resp.Diagnostics.AddAttributeError(path.Root("role_name"), "Invalid role_name", problem)
+		}
 	}
 	if known(principalKind) && !contains(bindingPrincipals, principalKind.ValueString()) {
 		resp.Diagnostics.AddAttributeError(path.Root("principal").AtName("kind"), "Invalid principal kind",
@@ -251,6 +289,29 @@ func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req r
 		resp.Diagnostics.AddAttributeError(path.Root("except"), "Too many except entries",
 			fmt.Sprintf("except takes at most %d entries.", maxBindingExcept))
 	}
+}
+
+// sortedTargetFields is every target attribute, in a stable order for diagnostics.
+func sortedTargetFields() []string {
+	out := make([]string, 0, len(bindingTargetField))
+	for _, field := range bindingTargetField {
+		out = append(out, field)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// roleNameProblem says why a role name is not `<domain>:<role>`, naming the biome and the role it read; empty when it is.
+func roleNameProblem(name string) string {
+	if !namedRoleRefPattern.MatchString(name) {
+		return fmt.Sprintf("role_name %q is not <domain>:<role>: a lower-case biome domain and a kebab-case role, "+
+			"for example \"field-reporting:finance-manager\".", name)
+	}
+	domain, role, _ := strings.Cut(name, ":")
+	if contains(reservedRoleDomains, domain) {
+		return fmt.Sprintf("role_name %q names the reserved domain %q (role %q): a built-in role is not bound by name.", name, domain, role)
+	}
+	return ""
 }
 
 func known(v interface {
@@ -285,6 +346,9 @@ func (m authorizationBindingModel) toSpec() map[string]any {
 	}
 	if v := optString(m.Capability); v != "" {
 		spec["capability"] = v
+	}
+	if v := optString(m.RoleName); v != "" {
+		spec["roleName"] = v
 	}
 	if m.Principal != nil {
 		spec["principal"] = map[string]any{
@@ -390,6 +454,7 @@ func (m *authorizationBindingModel) applyReadback(spec, status map[string]any) {
 	m.TargetKind = types.StringValue(specString(spec, "targetKind"))
 	m.DefinitionID = strOrNull(specString(spec, "definitionId"))
 	m.Capability = strOrNull(specString(spec, "capability"))
+	m.RoleName = strOrNull(specString(spec, "roleName"))
 	principal, _ := spec["principal"].(map[string]any)
 	m.Principal = &authorizationBindingPrincipalModel{
 		Kind: types.StringValue(specString(principal, "kind")),
@@ -433,6 +498,11 @@ func bindingError(err error, summary string, target string) (string, string, *pa
 		case 403:
 			return "The configured credential may not grant this", fmt.Sprintf(
 				"The binding was refused (%s): %s. This is final and is not retried. %s", apiErr.Code, apiErr.Text(), forbiddenHint(apiErr.Code)), nil
+		case 422:
+			if apiErr.Code == roleNameUnresolvedCode && target != "" {
+				p := path.Root(target)
+				return "Role name does not resolve", roleNameUnresolvedDetail(apiErr), &p
+			}
 		case 404:
 			if target != "" {
 				p := path.Root(target)
@@ -463,11 +533,7 @@ func (r *authorizationBindingResource) Create(ctx context.Context, req resource.
 
 	handle, err := r.client.Create(ctx, authorizationBindingKind, plan.toSpec())
 	if err != nil {
-		target := "definition_id"
-		if plan.TargetKind.ValueString() == bindingTargetCapability {
-			target = "capability"
-		}
-		addBindingError(&resp.Diagnostics, err, "Failed to create authorization binding", target)
+		addBindingError(&resp.Diagnostics, err, "Failed to create authorization binding", bindingTargetField[plan.TargetKind.ValueString()])
 		return
 	}
 	plan.ID = types.StringValue(handle.PhysicalID)
@@ -508,6 +574,63 @@ func (r *authorizationBindingResource) warnIfHeld(m authorizationBindingModel, d
 		diags.AddWarning("Authorization binding is held",
 			fmt.Sprintf("Binding %s exists but is held (%s): it grants nothing until it is released.", m.ID.ValueString(), bindingHeldWidening))
 	}
+}
+
+// ModifyPlan fails a plan that would create a binding naming a role no biome
+// installed in the organization offers now: it asks the control plane the
+// stack plan's own question (POST /control-plane/resources/authorization-binding/resolvable)
+// and shows its 422, which names the biome and the role. It asks only when the
+// binding will be created (a new resource or a replacement): an unchanged
+// binding whose role was uninstalled stays, granting nothing, and grants again
+// on a reinstall. The door still judges the create.
+func (r *authorizationBindingResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() || r.client == nil {
+		return
+	}
+	creates := req.State.Raw.IsNull() || len(resp.RequiresReplace) > 0
+	if !creates {
+		return
+	}
+	var plan authorizationBindingModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if plan.TargetKind.ValueString() != bindingTargetNamed || !known(plan.RoleName) || !known(plan.TargetKind) {
+		return
+	}
+	if !r.client.OrgKnown() {
+		// The org comes from another resource: nothing can be asked before apply; the door judges the create.
+		return
+	}
+	err := r.client.Resolvable(ctx, authorizationBindingKind, map[string]any{
+		"targetKind": bindingTargetNamed,
+		"roleName":   plan.RoleName.ValueString(),
+	})
+	if err == nil {
+		return
+	}
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Status == 422 && apiErr.Code == roleNameUnresolvedCode {
+		resp.Diagnostics.AddAttributeError(path.Root("role_name"), "Role name does not resolve", roleNameUnresolvedDetail(apiErr))
+		return
+	}
+	if errors.As(err, &apiErr) && apiErr.Status == 404 {
+		resp.Diagnostics.AddAttributeWarning(path.Root("role_name"), "Role name not checked at plan",
+			"The control plane does not answer the resolvable check (it predates it), so whether "+
+				plan.RoleName.ValueString()+" resolves is judged at apply, by the binding door.")
+		return
+	}
+	resp.Diagnostics.AddAttributeError(path.Root("role_name"), "Could not check role_name", err.Error())
+}
+
+// roleNameUnresolvedDetail is the control plane's 422 text, with the biome and the role it names restated.
+func roleNameUnresolvedDetail(apiErr *client.APIError) string {
+	text := apiErr.Text()
+	if apiErr.Biome != "" && apiErr.Role != "" && !strings.Contains(text, apiErr.Biome) {
+		text = fmt.Sprintf("%s (biome %q, role %q)", text, apiErr.Biome, apiErr.Role)
+	}
+	return fmt.Sprintf("%s: %s", roleNameUnresolvedCode, text)
 }
 
 // Update is never planned: every attribute requires replacement. It refuses
@@ -556,6 +679,7 @@ func (r *authorizationBindingResource) MoveState(ctx context.Context) []resource
 				TargetKind:      types.StringValue(bindingTargetRole),
 				DefinitionID:    old.DefinitionID,
 				Capability:      types.StringNull(),
+				RoleName:        types.StringNull(),
 				ScopeRef:        old.ScopeRef,
 				EnvironmentRef:  old.EnvironmentRef,
 				Until:           old.Until,

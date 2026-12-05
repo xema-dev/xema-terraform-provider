@@ -137,6 +137,11 @@ type APIError struct {
 	// BindingID is the live binding an authorization-binding create refused to
 	// adopt (409 AUTHORIZATION_BINDING_ALREADY_EXISTS); empty otherwise.
 	BindingID string `json:"bindingId"`
+	// RoleName, Biome and Role are what a 422 ROLE_NAME_UNRESOLVED names: the
+	// declared `<domain>:<role>`, its biome domain and its role; empty otherwise.
+	RoleName string `json:"roleName"`
+	Biome    string `json:"biome"`
+	Role     string `json:"role"`
 	// Service is the gateway service the request went to (`authorization-api`);
 	// empty for a control-plane call.
 	Service string `json:"-"`
@@ -306,6 +311,20 @@ func (c *Client) Create(ctx context.Context, kind string, spec map[string]any) (
 		return nil, err
 	}
 	return &h, nil
+}
+
+// Resolvable asks whether the references spec names resolve in the caller's
+// org now (POST /control-plane/resources/:kind/resolvable): the kind's own
+// check, the one a stack plan runs. It reads only. nil is 204; a reference that
+// does not resolve is the kind's 422 APIError.
+func (c *Client) Resolvable(ctx context.Context, kind string, spec map[string]any) error {
+	return c.doURL(ctx, http.MethodPost, c.url(kind, "")+"/resolvable", specBody{Spec: spec}, nil)
+}
+
+// OrgKnown reports whether the client is bound to a known org: it can issue an
+// org-scoped request now (not an operator client, not one whose org is pending).
+func (c *Client) OrgKnown() bool {
+	return c.org != "" && !c.orgPending
 }
 
 // Read fetches a single resource by physical id. A 404 surfaces as an APIError

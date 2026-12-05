@@ -11,6 +11,19 @@ resource "xema_authorization_binding" "reviewers" {
   until           = "2030-01-01T00:00:00Z"
 }
 
+# An installed biome's role bound by its name (`<domain>:<role>`), with no role
+# definition id. The plan fails, naming the biome and the role, when no biome
+# installed in the organization offers it.
+resource "xema_authorization_binding" "finance_managers" {
+  target_kind = "named"
+  role_name   = "field-reporting:finance-manager"
+
+  principal = {
+    kind = "team"
+    ref  = "team-id"
+  }
+}
+
 # A capability bound to a membership, conditioned and narrowed.
 resource "xema_authorization_binding" "billing_reader" {
   target_kind = "capability"
