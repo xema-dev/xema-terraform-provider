@@ -34,6 +34,7 @@ type servicePrincipalDataModel struct {
 	Name               types.String `tfsdk:"name"`
 	DisplayName        types.String `tfsdk:"display_name"`
 	Description        types.String `tfsdk:"description"`
+	Authentication     types.String `tfsdk:"authentication"`
 	ClientID           types.String `tfsdk:"client_id"`
 	Audience           types.String `tfsdk:"audience"`
 	TokenEndpoint      types.String `tfsdk:"token_endpoint"`
@@ -53,6 +54,7 @@ func (d *servicePrincipalDataSource) Schema(_ context.Context, _ datasource.Sche
 			"name":                schema.StringAttribute{Computed: true, Description: "Unique name of the principal."},
 			"display_name":        schema.StringAttribute{Computed: true, Description: "Human-readable name."},
 			"description":         schema.StringAttribute{Computed: true, Description: "What the principal is for."},
+			"authentication":      schema.StringAttribute{Computed: true, Description: "How the principal authenticates: `client_secret` or `federated`. A federated principal has no client id, token endpoint or credential revision."},
 			"client_id":           schema.StringAttribute{Computed: true, Description: "The OAuth client id."},
 			"audience":            schema.StringAttribute{Computed: true, Description: "The one audience the client credential is bound to; request tokens with `scope=audience:<audience>`. Null when the service reports none: then do not build the scope from it."},
 			"token_endpoint":      schema.StringAttribute{Computed: true, Description: "The OAuth token endpoint."},
@@ -81,6 +83,10 @@ func (d *servicePrincipalDataSource) Read(ctx context.Context, req datasource.Re
 	data.Name = types.StringValue(specString(res.Spec, "name"))
 	data.DisplayName = types.StringValue(specString(res.Spec, "displayName"))
 	data.Description = strOrNull(specString(res.Spec, "description"))
+	data.Authentication = types.StringValue(authenticationClientSecret)
+	if specString(res.Spec, "authentication") == authenticationFederated {
+		data.Authentication = types.StringValue(authenticationFederated)
+	}
 	data.ClientID = strOrNull(statusString(res.Status, "clientId"))
 	data.Audience = strOrNull(statusString(res.Status, "audience"))
 	data.TokenEndpoint = strOrNull(statusString(res.Status, "tokenEndpoint"))

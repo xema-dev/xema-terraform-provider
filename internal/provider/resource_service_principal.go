@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/int64default"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -35,6 +36,13 @@ const (
 	maxRotationOverlapSeconds     int64 = 86400
 )
 
+// How a service principal authenticates; the wire value of the spec's
+// `authentication`. Absent on the wire means client_secret.
+const (
+	authenticationClientSecret = "client_secret"
+	authenticationFederated    = "federated"
+)
+
 var servicePrincipalNamePattern = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 
 var (
@@ -42,6 +50,8 @@ var (
 	_ resource.ResourceWithConfigure   = (*servicePrincipalResource)(nil)
 	_ resource.ResourceWithImportState = (*servicePrincipalResource)(nil)
 	_ resource.ResourceWithModifyPlan  = (*servicePrincipalResource)(nil)
+
+	_ resource.ResourceWithConfigValidators = (*servicePrincipalResource)(nil)
 )
 
 type servicePrincipalResource struct {
@@ -60,6 +70,7 @@ type servicePrincipalModel struct {
 	Name                   types.String `tfsdk:"name"`
 	DisplayName            types.String `tfsdk:"display_name"`
 	Description            types.String `tfsdk:"description"`
+	Authentication         types.String `tfsdk:"authentication"`
 	RotationTrigger        types.String `tfsdk:"rotation_trigger"`
 	RotationOverlapSeconds types.Int64  `tfsdk:"rotation_overlap_seconds"`
 	ClientID               types.String `tfsdk:"client_id"`
@@ -113,6 +124,66 @@ func (nonEmptyDescriptionValidator) ValidateString(_ context.Context, req valida
 	}
 }
 
+// authenticationValidator admits only the two authentication modes.
+type authenticationValidator struct{}
+
+func (authenticationValidator) Description(context.Context) string {
+	return "must be " + authenticationClientSecret + " or " + authenticationFederated
+}
+
+func (v authenticationValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (authenticationValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	switch req.ConfigValue.ValueString() {
+	case authenticationClientSecret, authenticationFederated:
+	default:
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid authentication",
+			fmt.Sprintf("The authentication must be %q or %q; got %q.",
+				authenticationClientSecret, authenticationFederated, req.ConfigValue.ValueString()))
+	}
+}
+
+// federatedRotationValidator refuses rotation settings on a federated principal:
+// it holds no client secret to rotate.
+type federatedRotationValidator struct{}
+
+func (federatedRotationValidator) Description(context.Context) string {
+	return "rotation_trigger and rotation_overlap_seconds are refused when authentication is federated"
+}
+
+func (v federatedRotationValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (federatedRotationValidator) ValidateResource(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
+	var authentication, trigger types.String
+	var overlap types.Int64
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("authentication"), &authentication)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("rotation_trigger"), &trigger)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("rotation_overlap_seconds"), &overlap)...)
+	if resp.Diagnostics.HasError() || authentication.IsNull() || authentication.IsUnknown() ||
+		authentication.ValueString() != authenticationFederated {
+		return
+	}
+	if !trigger.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("rotation_trigger"), "Federated principal has no secret to rotate",
+			"A principal with authentication = \"federated\" holds no client secret; remove rotation_trigger.")
+	}
+	if !overlap.IsNull() {
+		resp.Diagnostics.AddAttributeError(path.Root("rotation_overlap_seconds"), "Federated principal has no secret to rotate",
+			"A principal with authentication = \"federated\" holds no client secret; remove rotation_overlap_seconds.")
+	}
+}
+
+func (r *servicePrincipalResource) ConfigValidators(context.Context) []resource.ConfigValidator {
+	return []resource.ConfigValidator{federatedRotationValidator{}}
+}
+
 // rotationOverlapValidator bounds the overlap window to what the service accepts.
 type rotationOverlapValidator struct{}
 
@@ -151,7 +222,9 @@ func (r *servicePrincipalResource) Schema(_ context.Context, _ resource.SchemaRe
 			"stored in Terraform state as a sensitive value. The state backend is therefore a secret store: " +
 			"keep it encrypted and access-restricted.** Write the secret straight into the CI secret store " +
 			"(for example a `github_actions_secret` or a Key Vault secret resource) and do not expose it in an " +
-			"output. A pipeline's principal should be given roles that confer no authority: assigning roles " +
+			"output. With `authentication = \"federated\"` the principal holds no client secret at all: " +
+			"it acts only through the `xema_federated_credential` resources bound to it, and nothing secret " +
+			"enters state. A pipeline's principal should be given roles that confer no authority: assigning roles " +
 			"needs a person's token, never a service's (see `xema_role_assignment`). " +
 			"Import with the principal id; an imported principal has a null `client_secret`, so rotate " +
 			"(change `rotation_trigger`) to obtain one. Destroying the principal revokes its credentials.",
@@ -178,6 +251,22 @@ func (r *servicePrincipalResource) Schema(_ context.Context, _ resource.SchemaRe
 				PlanModifiers: replace,
 				Validators:    []validator.String{nonEmptyDescriptionValidator{}},
 			},
+			"authentication": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Default:  stringdefault.StaticString(authenticationClientSecret),
+				Description: "How the principal authenticates: `client_secret` (default) issues an OAuth client " +
+					"credential; `federated` issues none and the principal acts only through its " +
+					"`xema_federated_credential` resources. It never changes: a different mode replaces the principal. " +
+					"A federated principal has no `client_id`, `client_secret`, `token_endpoint`, `credential_revision` " +
+					"or `audience`, and refuses `rotation_trigger` and `rotation_overlap_seconds`.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplaceIf(replaceOnAuthenticationChange,
+						"A different authentication mode is a different principal.",
+						"A different authentication mode is a different principal."),
+				},
+				Validators: []validator.String{authenticationValidator{}},
+			},
 			"rotation_trigger": schema.StringAttribute{
 				Optional: true,
 				Description: "Any change to this value rotates the client secret in place: a new secret is issued " +
@@ -189,7 +278,7 @@ func (r *servicePrincipalResource) Schema(_ context.Context, _ resource.SchemaRe
 				Computed: true,
 				Default:  int64default.StaticInt64(defaultRotationOverlapSeconds),
 				Description: "How long the previous secret stays valid after a rotation, 30 to 86400 seconds " +
-					"(default 300). Changing it alone does not rotate.",
+					"(default 300; null on a federated principal). Changing it alone does not rotate.",
 				Validators: []validator.Int64{rotationOverlapValidator{}},
 			},
 			"client_id": schema.StringAttribute{
@@ -236,7 +325,19 @@ func (r *servicePrincipalResource) Configure(_ context.Context, req resource.Con
 // null state, which would plan a perpetual update after an import.) A create
 // leaves them unknown and a replacement is re-planned by Terraform as a create.
 func (r *servicePrincipalResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if req.State.Raw.IsNull() || req.Plan.Raw.IsNull() {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var authentication types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, path.Root("authentication"), &authentication)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if authentication.ValueString() == authenticationFederated {
+		planFederatedNulls(ctx, resp)
+		return
+	}
+	if req.State.Raw.IsNull() {
 		return
 	}
 	var plan, state servicePrincipalModel
@@ -266,6 +367,30 @@ func (r *servicePrincipalResource) ModifyPlan(ctx context.Context, req resource.
 	set("credential_revision", state.CredentialRevision)
 }
 
+// replaceOnAuthenticationChange replaces the principal only when the state holds
+// a mode and the plan names another. State written before the attribute existed
+// holds none (null), and a plan before the first refresh must not replace that
+// principal and revoke its secret: the next read fills the mode in.
+func replaceOnAuthenticationChange(_ context.Context, req planmodifier.StringRequest, resp *stringplanmodifier.RequiresReplaceIfFuncResponse) {
+	if req.StateValue.IsNull() || req.StateValue.IsUnknown() || req.PlanValue.IsUnknown() {
+		return
+	}
+	resp.RequiresReplace = !req.StateValue.Equal(req.PlanValue)
+}
+
+// planFederatedNulls plans every credential attribute of a federated principal
+// as null: it is issued none, so nothing is unknown after apply.
+func planFederatedNulls(ctx context.Context, resp *resource.ModifyPlanResponse) {
+	for _, attr := range []string{"client_secret", "client_id", "audience", "token_endpoint", "credential_revision"} {
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root(attr), types.StringNull())...)
+	}
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("rotation_overlap_seconds"), types.Int64Null())...)
+}
+
+func (m servicePrincipalModel) federated() bool {
+	return m.Authentication.ValueString() == authenticationFederated
+}
+
 func (m servicePrincipalModel) toSpec() map[string]any {
 	spec := map[string]any{
 		"name":        m.Name.ValueString(),
@@ -273,6 +398,9 @@ func (m servicePrincipalModel) toSpec() map[string]any {
 	}
 	if s := optString(m.Description); s != "" {
 		spec["description"] = s
+	}
+	if m.federated() {
+		spec["authentication"] = authenticationFederated
 	}
 	return spec
 }
@@ -296,6 +424,11 @@ func (m *servicePrincipalModel) applyReadback(res *client.Resource) {
 	m.Name = types.StringValue(specString(res.Spec, "name"))
 	m.DisplayName = types.StringValue(specString(res.Spec, "displayName"))
 	m.Description = strOrNull(specString(res.Spec, "description"))
+	// The service states the mode; absent means client_secret.
+	m.Authentication = types.StringValue(authenticationClientSecret)
+	if specString(res.Spec, "authentication") == authenticationFederated {
+		m.Authentication = types.StringValue(authenticationFederated)
+	}
 	if v := statusString(res.Status, "clientId"); v != "" {
 		m.ClientID = types.StringValue(v)
 	}
@@ -345,6 +478,10 @@ func (r *servicePrincipalResource) Create(ctx context.Context, req resource.Crea
 		resp.Diagnostics.AddError("Failed to create service principal", err.Error())
 		return
 	}
+	if plan.federated() {
+		r.finishFederatedCreate(ctx, plan, handle, resp)
+		return
+	}
 	secret := handle.OneTimeOutputs["clientSecret"]
 	if secret == "" {
 		// The principal exists but Terraform would hold no secret for it, and
@@ -385,6 +522,27 @@ func (r *servicePrincipalResource) Create(ctx context.Context, req resource.Crea
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+// finishFederatedCreate records a federated principal: it was issued no secret,
+// so state holds none and every credential attribute is null.
+func (r *servicePrincipalResource) finishFederatedCreate(ctx context.Context, plan servicePrincipalModel, handle *client.Handle, resp *resource.CreateResponse) {
+	plan.ID = types.StringValue(handle.PhysicalID)
+	plan.ClientSecret = types.StringNull()
+	plan.ClientID = types.StringNull()
+	plan.TokenEndpoint = types.StringNull()
+	plan.CredentialRevision = types.StringNull()
+	plan.Audience = types.StringNull()
+	plan.RotationOverlapSeconds = types.Int64Null()
+	plan.State = types.StringNull()
+	res, err := r.client.Read(ctx, servicePrincipalKind, handle.PhysicalID)
+	if err != nil {
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		resp.Diagnostics.AddError("Failed to read service principal after create", err.Error())
+		return
+	}
+	plan.applyReadback(res)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
 func (r *servicePrincipalResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state servicePrincipalModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
@@ -406,7 +564,7 @@ func (r *servicePrincipalResource) Read(ctx context.Context, req resource.ReadRe
 		return
 	}
 	state.applyReadback(res)
-	if state.RotationOverlapSeconds.IsNull() {
+	if state.RotationOverlapSeconds.IsNull() && !state.federated() {
 		// An imported principal: take the default the schema would plan.
 		state.RotationOverlapSeconds = types.Int64Value(defaultRotationOverlapSeconds)
 	}

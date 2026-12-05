@@ -153,6 +153,7 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewPortalResource,
 		NewAgentResource,
 		NewServicePrincipalResource,
+		NewFederatedCredentialResource,
 		NewTeamResource,
 		NewEnvironmentResource,
 		NewSkillResource,

@@ -26,6 +26,7 @@ func installationServer(t *testing.T, status int, payload any) (*httptest.Server
 		_, seen.hasOrgHeader = r.Header["X-Xema-Org-Id"]
 		seen.org = r.Header.Get("X-Xema-Org-Id")
 		if r.Method == http.MethodPut || r.Method == http.MethodPost {
+			seen.body = nil
 			_ = json.NewDecoder(r.Body).Decode(&seen.body)
 		}
 		w.WriteHeader(status)
