@@ -146,6 +146,7 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewRoleResource,
 		NewRoleAssignmentResource,
 		NewAuthorizationBindingResource,
+		NewAuthorizationRelationshipResource,
 		NewGuardrailResource,
 		NewOrgResource,
 		NewDeliverableSpecResource,
