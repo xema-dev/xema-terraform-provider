@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -163,7 +164,7 @@ func (r *authorizationRelationshipResource) ValidateConfig(ctx context.Context, 
 	refPath := path.Root("subject").AtName("ref")
 	switch kind.ValueString() {
 	case relationshipSubjectMember, relationshipSubjectTeam:
-		if ref.IsNull() {
+		if ref.IsNull() || (!ref.IsUnknown() && strings.TrimSpace(ref.ValueString()) == "") {
 			what := "the user id"
 			if kind.ValueString() == relationshipSubjectTeam {
 				what = "the team id"
@@ -286,6 +287,12 @@ func (r *authorizationRelationshipResource) Create(ctx context.Context, req reso
 
 	res, err := r.client.Read(ctx, authorizationRelationshipKind, handle.PhysicalID)
 	if err != nil {
+		// The assignment exists. Keep it in state (id and the planned attributes) so
+		// Terraform taints it and the next apply ends and recreates it: a create never
+		// adopts, so an untracked assignment would only meet a 409 on retry.
+		plan.AssignedBy = types.StringNull()
+		plan.AssignedAt = types.StringNull()
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		addRelationshipError(&resp.Diagnostics, err, "Failed to read authorization relationship after create")
 		return
 	}

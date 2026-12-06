@@ -29,7 +29,9 @@ type relationshipServer struct {
 	// refuse answers a create with this status and body instead of writing.
 	refuseStatus int
 	refuseBody   map[string]any
-	deletes      int
+	// failRead answers every read with a 500.
+	failRead bool
+	deletes  int
 }
 
 // fakeRelationshipControlPlane answers as the authorization-relationship kind
@@ -77,6 +79,8 @@ func fakeRelationshipControlPlane(t *testing.T) *relationshipServer {
 			}
 			delete(fake.held, id)
 			w.WriteHeader(http.StatusNoContent)
+		case r.Method == http.MethodGet && fake.failRead:
+			w.WriteHeader(http.StatusInternalServerError)
 		case r.Method == http.MethodGet && fake.held[id] != nil:
 			writeData(w, map[string]any{"kind": "authorization-relationship", "physicalId": id, "managedKey": id, "spec": fake.held[id]})
 		default:
@@ -314,6 +318,22 @@ func TestAuthorizationRelationshipRefusalsAreFinalAndShowCodeAndMessage(t *testi
 	}
 }
 
+func TestAuthorizationRelationshipReadBackFailureKeepsTheCreatedAssignmentInState(t *testing.T) {
+	fake := fakeRelationshipControlPlane(t)
+	fake.failRead = true
+	_, resp := createRelationship(t, fake, relationshipPlan("team", "team-1", ""))
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("a failed read-back must fail the create")
+	}
+	var got authorizationRelationshipModel
+	if diags := resp.State.Get(context.Background(), &got); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	if got.ID.ValueString() != "assignment-1" || got.Subject.Ref.ValueString() != "team-1" || got.Relation.ValueString() != "granted_user" {
+		t.Errorf("state = %#v", got)
+	}
+}
+
 func TestAuthorizationRelationshipUpdateIsRefused(t *testing.T) {
 	resp := resource.UpdateResponse{}
 	(&authorizationRelationshipResource{}).Update(context.Background(), resource.UpdateRequest{}, &resp)
@@ -365,6 +385,8 @@ func TestAuthorizationRelationshipValidateConfig(t *testing.T) {
 		{"org-guests refuses ref", "org-guests", "u1", true},
 		{"member needs ref", "member", nil, true},
 		{"team needs ref", "team", nil, true},
+		{"member refuses an empty ref", "member", "", true},
+		{"team refuses a blank ref", "team", "  ", true},
 		{"unknown kind", "group", "g1", true},
 		{"unknown kind value is deferred", tftypes.UnknownValue, nil, false},
 	}
