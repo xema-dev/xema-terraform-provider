@@ -5,5 +5,5 @@ resource "xema_project" "gim" {
   managed_key = "forge:gim"
 }
 
-# Import by the project id:
+# Import by the project id (an imported project is adopted: destroy leaves it in place):
 #   terraform import xema_project.gim <project id>

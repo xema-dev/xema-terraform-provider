@@ -187,6 +187,7 @@ func (p *xemaProvider) DataSources(_ context.Context) []func() datasource.DataSo
 		NewRoleDataSource,
 		NewRoleAssignmentDataSource,
 		NewAuthorizationBindingDataSource,
+		NewAuthorizationRelationshipDataSource,
 		NewGuardrailDataSource,
 		NewServicePrincipalDataSource,
 		NewTeamDataSource,

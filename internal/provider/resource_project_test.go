@@ -31,6 +31,7 @@ type projectServer struct {
 	posts   []map[string]any
 	puts    []map[string]any
 	deletes int
+	lists   int
 	next    int
 }
 
@@ -52,6 +53,15 @@ func fakeProjectControlPlane(t *testing.T) *projectServer {
 			return map[string]any{"kind": "project", "physicalId": id, "managedKey": p["managedKey"], "spec": p["spec"]}
 		}
 		switch {
+		case r.Method == http.MethodGet && r.URL.Path == base:
+			fake.lists++
+			items := []map[string]any{}
+			for id, p := range fake.held {
+				if p["managedKey"] == r.URL.Query().Get("managedKey") {
+					items = append(items, view(id))
+				}
+			}
+			writeData(w, items)
 		case r.Method == http.MethodPost && r.URL.Path == base:
 			fake.posts = append(fake.posts, body.Spec)
 			key, _ := body.Spec["managedKey"].(string)
@@ -119,7 +129,7 @@ func projectPlan(obj tftypes.Object, name, key, description string) tftypes.Valu
 		return tfStr(v)
 	}
 	return tftypes.NewValue(obj, map[string]tftypes.Value{
-		"id": tfUnknown(), "name": tfStr(name), "managed_key": orUnknown(key), "description": orUnknown(description),
+		"id": tfUnknown(), "name": tfStr(name), "managed_key": orUnknown(key), "description": orUnknown(description), "adopted": tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue),
 	})
 }
 
@@ -181,8 +191,11 @@ func TestProjectCreateAdoptsTheProjectThatHoldsTheKey(t *testing.T) {
 	if resp.Diagnostics.HasError() {
 		t.Fatal(resp.Diagnostics)
 	}
-	if resp.Diagnostics.WarningsCount() != 1 {
-		t.Errorf("want one adoption warning, got %v", resp.Diagnostics)
+	if resp.Diagnostics.WarningsCount() != 1 || !strings.Contains(resp.Diagnostics[0].Detail(), "leave the project in place") {
+		t.Errorf("want one adoption warning saying destroy leaves the project, got %v", resp.Diagnostics)
+	}
+	if !projectState(t, resp.State).Adopted.ValueBool() {
+		t.Errorf("an adopted project is recorded as adopted")
 	}
 	if len(fake.puts) != 1 || fake.puts[0]["name"] != "ClinicPulse" || fake.puts[0]["description"] != "Clinic demo" {
 		t.Fatalf("puts = %v", fake.puts)
@@ -200,10 +213,10 @@ func TestProjectCreateReplayOfTheSameKeyIsStable(t *testing.T) {
 	fake := fakeProjectControlPlane(t)
 	fake.held["p-3"] = map[string]any{"managedKey": "forge:field-reporting", "spec": map[string]any{"name": "Field reporting"}}
 	_, resp := createProject(t, fake, "Field reporting", "forge:field-reporting", "")
-	if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 0 {
-		t.Fatalf("diags = %v", resp.Diagnostics)
+	if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 1 {
+		t.Fatalf("a replay is still an adoption and warns once, diags = %v", resp.Diagnostics)
 	}
-	if len(fake.puts) != 0 || projectState(t, resp.State).ID.ValueString() != "p-3" {
+	if len(fake.puts) != 0 || projectState(t, resp.State).ID.ValueString() != "p-3" || !projectState(t, resp.State).Adopted.ValueBool() {
 		t.Fatalf("puts = %v state = %+v", fake.puts, projectState(t, resp.State))
 	}
 }
@@ -239,6 +252,7 @@ func TestProjectReadUpdateDeleteKeepTheKey(t *testing.T) {
 	imported := tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, map[string]tftypes.Value{
 		"id": tfStr("p-1"), "name": tftypes.NewValue(tftypes.String, nil),
 		"managed_key": tftypes.NewValue(tftypes.String, nil), "description": tftypes.NewValue(tftypes.String, nil),
+		"adopted": tftypes.NewValue(tftypes.Bool, true),
 	})}
 	readResp := resource.ReadResponse{State: imported}
 	r.Read(ctx, resource.ReadRequest{State: imported}, &readResp)
@@ -248,6 +262,7 @@ func TestProjectReadUpdateDeleteKeepTheKey(t *testing.T) {
 
 	plan := tfsdk.Plan{Schema: sch, Raw: tftypes.NewValue(obj, map[string]tftypes.Value{
 		"id": tfStr("p-1"), "name": tfStr("Grid incidents"), "managed_key": tfStr("forge:gim"), "description": tfStr("renamed"),
+		"adopted": tftypes.NewValue(tftypes.Bool, false),
 	})}
 	updResp := resource.UpdateResponse{State: created.State}
 	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: created.State}, &updResp)
@@ -280,5 +295,73 @@ func TestProjectManagedKeyReplacesOnlyWhenConfigured(t *testing.T) {
 	attr, ok := sch.Attributes["managed_key"].(schema.StringAttribute)
 	if !ok || !attr.Optional || !attr.Computed || len(attr.PlanModifiers) != 2 {
 		t.Fatalf("managed_key = %+v", sch.Attributes["managed_key"])
+	}
+}
+
+func deleteProject(t *testing.T, r *projectResource, state tfsdk.State) resource.DeleteResponse {
+	t.Helper()
+	resp := resource.DeleteResponse{State: state}
+	r.Delete(context.Background(), resource.DeleteRequest{State: state}, &resp)
+	return resp
+}
+
+func TestProjectDestroyLeavesAnAdoptedProjectInPlace(t *testing.T) {
+	fake := fakeProjectControlPlane(t)
+	fake.held["p-7"] = map[string]any{"managedKey": "forge:clinicpulse", "spec": map[string]any{"name": "ClinicPulse", "description": "Clinic demo"}}
+	r, created := createProject(t, fake, "ClinicPulse", "forge:clinicpulse", "Clinic demo")
+	if created.Diagnostics.HasError() {
+		t.Fatal(created.Diagnostics)
+	}
+	resp := deleteProject(t, r, created.State)
+	if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 1 {
+		t.Fatalf("want one warning and no error, got %v", resp.Diagnostics)
+	}
+	if d := resp.Diagnostics[0].Detail(); !strings.Contains(d, "p-7") || !strings.Contains(d, "forge:clinicpulse") {
+		t.Errorf("the warning names the project and key: %q", d)
+	}
+	if fake.deletes != 0 || fake.held["p-7"] == nil {
+		t.Fatalf("an adopted project is never deleted: deletes=%d", fake.deletes)
+	}
+}
+
+func TestProjectDestroyDeletesAProjectItCreated(t *testing.T) {
+	for _, key := range []string{"forge:gim", ""} {
+		fake := fakeProjectControlPlane(t)
+		r, created := createProject(t, fake, "GIM", key, "")
+		if created.Diagnostics.HasError() || projectState(t, created.State).Adopted.ValueBool() {
+			t.Fatalf("key %q: diags=%v state=%+v", key, created.Diagnostics, projectState(t, created.State))
+		}
+		resp := deleteProject(t, r, created.State)
+		if resp.Diagnostics.HasError() || fake.deletes != 1 || len(fake.held) != 0 {
+			t.Fatalf("key %q: diags=%v deletes=%d", key, resp.Diagnostics, fake.deletes)
+		}
+	}
+}
+
+func TestProjectImportCountsAsAdopted(t *testing.T) {
+	r := &projectResource{}
+	sch, obj := projectResourceSchema(t, r)
+	resp := resource.ImportStateResponse{State: tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}}
+	r.ImportState(context.Background(), resource.ImportStateRequest{ID: "p-9"}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatal(resp.Diagnostics)
+	}
+	if got := projectState(t, resp.State); got.ID.ValueString() != "p-9" || !got.Adopted.ValueBool() {
+		t.Fatalf("state = %+v", got)
+	}
+}
+
+func TestProjectReadFillsAdoptedForStateFromBeforeTheAttribute(t *testing.T) {
+	fake := fakeProjectControlPlane(t)
+	r, created := createProject(t, fake, "GIM", "forge:gim", "")
+	sch, obj := projectResourceSchema(t, r)
+	old := tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, map[string]tftypes.Value{
+		"id": tfStr("p-1"), "name": tfStr("GIM"), "managed_key": tfStr("forge:gim"),
+		"description": tftypes.NewValue(tftypes.String, nil), "adopted": tftypes.NewValue(tftypes.Bool, nil),
+	})}
+	resp := resource.ReadResponse{State: old}
+	r.Read(context.Background(), resource.ReadRequest{State: old}, &resp)
+	if created.Diagnostics.HasError() || resp.Diagnostics.HasError() || !known(projectState(t, resp.State).Adopted) || projectState(t, resp.State).Adopted.ValueBool() {
+		t.Fatalf("diags=%v state=%+v", resp.Diagnostics, projectState(t, resp.State))
 	}
 }
