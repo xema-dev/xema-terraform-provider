@@ -129,9 +129,16 @@ func (r *authorizationRelationshipResource) Schema(_ context.Context, _ resource
 				},
 			},
 			"expires_at": schema.StringAttribute{
-				Optional:      true,
-				Description:   "RFC 3339 date-time after which the assignment ends; unset for no end.",
-				PlanModifiers: replace,
+				Optional: true,
+				Computed: true,
+				Description: "RFC 3339 date-time after which the assignment ends. Left unset, a privileged or elevated " +
+					"relation ends at the longest the organization allows, and the provider reads that back; other " +
+					"relations have no end. A configured value that changes replaces the assignment.",
+				// State is used first, so an unset value that the door filled is not a change to replace.
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"assigned_by": schema.StringAttribute{
 				Computed:      true,

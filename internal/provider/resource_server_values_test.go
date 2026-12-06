@@ -28,7 +28,6 @@ var notServerFilled = map[string]string{
 	"xema_authorization_binding.until":                       "the author's end time: the server stores what it is given, else nothing",
 	"xema_authorization_binding.where":                       "the author's condition: the door's rewrite is kept in where_normalized, so the declared form is kept",
 	"xema_authorization_binding.except":                      "the author's narrowing: the server stores what it is given, else nothing",
-	"xema_authorization_relationship.expires_at":             "the author's end time: the server stores what it is given, else nothing",
 	"xema_guardrail.parameters":                              "the author's parameters: the server stores what it is given, else nothing; the declared form is kept while the server's is the same JSON",
 	"xema_guardrail.until":                                   "the author's end time: the server stores what it is given, else nothing",
 	"xema_role_assignment.environment_ref":                   "the author's environment: the server stores what it is given, else nothing",

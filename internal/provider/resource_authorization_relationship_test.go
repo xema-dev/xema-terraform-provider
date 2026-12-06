@@ -14,6 +14,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -29,6 +30,8 @@ type relationshipServer struct {
 	// refuse answers a create with this status and body instead of writing.
 	refuseStatus int
 	refuseBody   map[string]any
+	// defaultExpiry is set by the door on a create that declares no end.
+	defaultExpiry string
 	// failRead answers every read with a 500.
 	failRead bool
 	deletes  int
@@ -62,6 +65,9 @@ func fakeRelationshipControlPlane(t *testing.T) *relationshipServer {
 			held := map[string]any{}
 			for k, v := range body.Spec {
 				held[k] = v
+			}
+			if _, ok := held["expiresAt"]; !ok && fake.defaultExpiry != "" {
+				held["expiresAt"] = fake.defaultExpiry
 			}
 			held["assignedBy"] = "user-admin"
 			held["assignedAt"] = "2026-01-02T03:04:05Z"
@@ -332,6 +338,77 @@ func TestAuthorizationRelationshipReadBackFailureKeepsTheCreatedAssignmentInStat
 	if got.ID.ValueString() != "assignment-1" || got.Subject.Ref.ValueString() != "team-1" || got.Relation.ValueString() != "granted_user" {
 		t.Errorf("state = %#v", got)
 	}
+}
+
+func TestAuthorizationRelationshipUnsetExpiresAtTakesTheDoorsValueWithoutReplacing(t *testing.T) {
+	fake := fakeRelationshipControlPlane(t)
+	fake.defaultExpiry = "2031-06-01T00:00:00Z"
+	plan := relationshipPlan("member", "user-1", "")
+	plan.ExpiresAt = types.StringUnknown()
+	r, created := mustCreateRelationship(t, fake, plan)
+	if _, ok := fake.sent["expiresAt"]; ok {
+		t.Errorf("an unset expires_at must not be sent: %#v", fake.sent)
+	}
+
+	var got authorizationRelationshipModel
+	if diags := created.State.Get(context.Background(), &got); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	if got.ExpiresAt.ValueString() != fake.defaultExpiry {
+		t.Fatalf("expires_at = %q, want the door's value", got.ExpiresAt.ValueString())
+	}
+
+	// A read keeps the door's value: no drift.
+	resp := resource.ReadResponse{State: created.State}
+	r.Read(context.Background(), resource.ReadRequest{State: created.State}, &resp)
+	if resp.Diagnostics.HasError() || !resp.State.Raw.Equal(created.State.Raw) {
+		t.Errorf("read drifted: %v", resp.Diagnostics)
+	}
+
+	// A re-plan with the same config (expires_at null, so planned unknown) takes the
+	// state value, and the replace modifier then sees no change.
+	attr, ok := r.schemaExpiresAt(t)
+	if !ok {
+		t.Fatal("expires_at must be a string attribute")
+	}
+	req := planmodifier.StringRequest{
+		ConfigValue: types.StringNull(),
+		PlanValue:   types.StringUnknown(),
+		StateValue:  got.ExpiresAt,
+		State:       created.State,
+		Plan:        tfsdk.Plan{Schema: created.State.Schema, Raw: created.State.Raw},
+	}
+	for _, m := range attr.PlanModifiers {
+		out := &planmodifier.StringResponse{PlanValue: req.PlanValue}
+		m.PlanModifyString(context.Background(), req, out)
+		req.PlanValue = out.PlanValue
+		if out.RequiresReplace {
+			t.Fatal("an unset expires_at the door filled must not plan a replace")
+		}
+	}
+	if req.PlanValue.ValueString() != fake.defaultExpiry {
+		t.Errorf("planned = %q, want the state value", req.PlanValue.ValueString())
+	}
+
+	// A configured value that differs still replaces.
+	req.ConfigValue = types.StringValue("2032-01-01T00:00:00Z")
+	req.PlanValue = req.ConfigValue
+	replaced := false
+	for _, m := range attr.PlanModifiers {
+		out := &planmodifier.StringResponse{PlanValue: req.PlanValue}
+		m.PlanModifyString(context.Background(), req, out)
+		replaced = replaced || out.RequiresReplace
+	}
+	if !replaced {
+		t.Error("a changed configured expires_at must replace")
+	}
+}
+
+func (r *authorizationRelationshipResource) schemaExpiresAt(t *testing.T) (schema.StringAttribute, bool) {
+	t.Helper()
+	sch, _ := relationshipSchema(t, r)
+	attr, ok := sch.Attributes["expires_at"].(schema.StringAttribute)
+	return attr, ok
 }
 
 func TestAuthorizationRelationshipUpdateIsRefused(t *testing.T) {

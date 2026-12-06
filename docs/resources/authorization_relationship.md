@@ -67,8 +67,9 @@ resource "xema_authorization_relationship" "reviewers_use_app" {
 
 ### Optional
 
-- `expires_at` (String) RFC 3339 end time. The same instant in another form is not a change. A change replaces the
-  assignment.
+- `expires_at` (String) RFC 3339 end time. The same instant in another form is not a change. Left unset, a privileged
+  or elevated relation ends at the longest the organization allows, and the provider reads that back; other relations
+  have no end. A changed configured value replaces the assignment.
 
 ### Read-Only
 
@@ -88,4 +89,5 @@ Import by the assignment id:
 terraform import xema_authorization_relationship.guests_use_app <assignment-id>
 ```
 
-A grant first made in the console moves under Terraform this way, with no second assignment written.
+A grant first made in the console moves under Terraform this way, with no second assignment written. If a create's response is lost and the retry is refused 409
+`AUTHORIZATION_RELATIONSHIP_ALREADY_EXISTS`, import the standing assignment by its id.
