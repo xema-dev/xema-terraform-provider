@@ -66,13 +66,14 @@ func fakeRelationshipControlPlane(t *testing.T) *relationshipServer {
 			for k, v := range body.Spec {
 				held[k] = v
 			}
-			if _, ok := held["expiresAt"]; !ok && fake.defaultExpiry != "" {
-				held["expiresAt"] = fake.defaultExpiry
-			}
 			held["assignedBy"] = "user-admin"
 			held["assignedAt"] = "2026-01-02T03:04:05Z"
+			// The door answers a declared end in its own format, and its
+			// default end as it minted it.
 			if expires, ok := held["expiresAt"].(string); ok {
 				held["expiresAt"] = strings.Replace(expires, "Z", ".000Z", 1)
+			} else if fake.defaultExpiry != "" {
+				held["expiresAt"] = fake.defaultExpiry
 			}
 			fake.held[physicalID] = held
 			w.WriteHeader(http.StatusCreated)
