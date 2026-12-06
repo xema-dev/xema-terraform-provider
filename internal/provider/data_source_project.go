@@ -29,8 +29,8 @@ func NewProjectDataSource() datasource.DataSource {
 	return &projectDataSource{}
 }
 
-// projectDataSourceModel adds the managed key, which the project resource does
-// not expose, to the project fields.
+// projectDataSourceModel holds the project fields and the managed key, which
+// also selects the project.
 type projectDataSourceModel struct {
 	ID          types.String `tfsdk:"id"`
 	ManagedKey  types.String `tfsdk:"managed_key"`

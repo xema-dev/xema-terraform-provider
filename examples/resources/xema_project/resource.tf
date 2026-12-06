@@ -1,0 +1,9 @@
+# A service-managed project, found by its key (data "xema_project" { managed_key = ... }).
+resource "xema_project" "gim" {
+  name        = "GIM"
+  description = "Grid incidents demo"
+  managed_key = "forge:gim"
+}
+
+# Import by the project id:
+#   terraform import xema_project.gim <project id>

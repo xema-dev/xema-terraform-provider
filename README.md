@@ -137,6 +137,25 @@ into two stages (one state creates the org, a second takes `org` from its output
 
 Each resource kind below has a matching data source (`data.xema_<kind>`) that reads by `id`. `data.xema_project` also accepts `managed_key` (exactly one of the two), e.g. `data "xema_project" "gim" { managed_key = "forge:gim" }`; it requires exactly one matching project in the org and errors on none or several.
 
+A service-managed project is declared with `managed_key`:
+
+```hcl
+resource "xema_project" "gim" {
+  name        = "GIM"
+  managed_key = "forge:gim"
+}
+```
+
+project-registry accepts a `managedKey` only from a workload, never from a person
+directly (403 `PROJECT_MANAGED_KEY_WORKLOAD_REQUIRED`). The provider sends the key
+to the control plane, and control-plane-api is that workload: it creates the project
+presenting the caller's own context, so the provider's org-admin token is what
+authorizes it, and no person is seeded as the project's member. The create is
+get-or-create on the key: a project that already holds it is adopted (with a
+warning) and its name and description are set to the configuration. The key is fixed
+at create, so setting or changing it replaces the project; the `installation`
+namespace is reserved and refused.
+
 | Terraform                       | Kind                    | Backing service       |
 | ------------------------------- | ----------------------- | --------------------- |
 | `xema_project`                  | `project`               | project-registry-api  |
