@@ -16,7 +16,7 @@ resource "xema_project" "gim" {
   managed_key = "forge:gim"
 }
 
-# Import by the project id:
+# Import by the project id (an imported project is adopted: destroy leaves it in place):
 #   terraform import xema_project.gim <project id>
 ```
 
@@ -29,8 +29,9 @@ resource "xema_project" "gim" {
 ### Optional
 
 - `description` (String) Human-readable project description.
-- `managed_key` (String) The project's natural key, `<namespace>:<id>` (for example `forge:gim`), unique per org. The create is get-or-create on the key: a project that already holds it is adopted with a warning, and its name and description are set to the configuration. The key is fixed at create, so setting or changing it replaces the project. The `installation` namespace is reserved and refused. Null for a project created without one.
+- `managed_key` (String) The project's natural key, `<namespace>:<id>` (for example `forge:gim`), unique per org. The create is get-or-create on the key: a project that already holds it is adopted with a warning, its name and description are set to the configuration, and destroy leaves it in place. The key is fixed at create, so setting or changing it replaces the project. The `installation` namespace is reserved and refused. Null for a project created without one.
 
 ### Read-Only
 
+- `adopted` (Boolean) True when the project already existed and this resource took it over (a keyed create that found the key held, or an import). Destroy then only removes it from state and leaves the project in place, with a warning; a project this resource created is deleted.
 - `id` (String) Service-minted project id (the control-plane physical id).

@@ -10,6 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -36,12 +37,14 @@ func NewProjectResource() resource.Resource {
 }
 
 // projectModel mirrors the project kind spec (name, description, managed key)
-// plus the server-owned physical id stored in state.
+// plus the server-owned physical id and whether this resource adopted the
+// project, both stored in state.
 type projectModel struct {
 	ID          types.String `tfsdk:"id"`
 	ManagedKey  types.String `tfsdk:"managed_key"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
+	Adopted     types.Bool   `tfsdk:"adopted"`
 }
 
 func (r *projectResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -66,13 +69,22 @@ func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, re
 				Optional: true,
 				Computed: true,
 				Description: "The project's natural key, `<namespace>:<id>` (for example `forge:gim`), unique per org. " +
-					"The create is get-or-create on the key: a project that already holds it is adopted, and its " +
-					"name and description are set to the configuration. The key is fixed at create, so setting or " +
+					"The create is get-or-create on the key: a project that already holds it is adopted, its " +
+					"name and description are set to the configuration, and destroy leaves it in place. The key is fixed at create, so setting or " +
 					"changing it replaces the project. The `installation` namespace is reserved and refused. " +
 					"Null for a project created without one.",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
 					stringplanmodifier.RequiresReplaceIfConfigured(),
+				},
+			},
+			"adopted": schema.BoolAttribute{
+				Computed: true,
+				Description: "True when the project already existed and this resource took it over (a keyed create that " +
+					"found the key held, or an import). Destroy then only removes it from state and leaves the project in " +
+					"place; a project this resource created is deleted.",
+				PlanModifiers: []planmodifier.Bool{
+					boolplanmodifier.UseStateForUnknown(),
 				},
 			},
 			"name": schema.StringAttribute{
@@ -136,13 +148,28 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
+	// A keyed create is get-or-create, and its answer does not say which one it was,
+	// so the key is looked up first: a project that already holds it is adopted.
+	key := optString(plan.ManagedKey)
+	adopted := false
+	if key != "" {
+		held, err := r.client.ListByManagedKey(ctx, projectKind, key)
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to look up the managed key", err.Error())
+			return
+		}
+		for _, p := range held {
+			adopted = adopted || p.ManagedKey == key
+		}
+	}
+	plan.Adopted = types.BoolValue(adopted)
+
 	handle, err := r.client.Create(ctx, projectKind, plan.toCreateSpec())
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to create project", err.Error())
 		return
 	}
 	plan.ID = types.StringValue(handle.PhysicalID)
-	key := optString(plan.ManagedKey)
 	if key != "" && handle.ManagedKey != key {
 		resp.Diagnostics.AddError("Project created without its managed key",
 			fmt.Sprintf("project %s was answered with managed key %q, not the configured %q.", handle.PhysicalID, handle.ManagedKey, key))
@@ -156,15 +183,18 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 	}
 	// A keyed create is get-or-create: a project that already held the key is
 	// answered unchanged, so its attributes are brought to the configuration.
-	if key != "" && plan.differsFrom(res) {
+	if adopted && plan.differsFrom(res) {
 		res, err = r.client.Update(ctx, projectKind, handle.PhysicalID, plan.toSpec())
 		if err != nil {
 			resp.Diagnostics.AddError("Failed to update the adopted project",
 				fmt.Sprintf("project %s already held managed key %q; setting its name and description failed: %s", handle.PhysicalID, key, err.Error()))
 			return
 		}
+	}
+	if adopted {
 		resp.Diagnostics.AddWarning("Adopted an existing project",
-			fmt.Sprintf("project %s already held managed key %q; its name and description were set to the configuration.", handle.PhysicalID, key))
+			fmt.Sprintf("project %s already held managed key %q, so it was taken over, not created; its name and description are set to the configuration. "+
+				"Destroying this resource will leave the project in place.", handle.PhysicalID, key))
 	}
 	plan.fromResource(res)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
@@ -188,6 +218,10 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 	}
 
 	state.fromResource(res)
+	// State written before `adopted` existed holds none: that resource created its project.
+	if !known(state.Adopted) {
+		state.Adopted = types.BoolValue(false)
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -213,11 +247,19 @@ func (r *projectResource) Delete(ctx context.Context, req resource.DeleteRequest
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if state.Adopted.ValueBool() {
+		resp.Diagnostics.AddWarning("Project left in place",
+			fmt.Sprintf("project %s (managed key %q) was adopted, not created, by this resource: it is removed from state and stays in the org.",
+				state.ID.ValueString(), state.ManagedKey.ValueString()))
+		return
+	}
 	if err := r.client.Delete(ctx, projectKind, state.ID.ValueString()); err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Failed to delete project", err.Error())
 	}
 }
 
 func (r *projectResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	// An imported project was not created by this resource, so destroy leaves it in place.
 	resource.ImportStatePassthroughID(ctx, path.Root("id"), req, resp)
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("adopted"), true)...)
 }

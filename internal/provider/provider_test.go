@@ -132,8 +132,8 @@ func TestResourceSchemasValid(t *testing.T) {
 		}
 	}
 
-	if got := len(xp.DataSources(context.Background())); got != 28 {
-		t.Fatalf("expected 28 data sources, got %d", got)
+	if got := len(xp.DataSources(context.Background())); got != 29 {
+		t.Fatalf("expected 29 data sources, got %d", got)
 	}
 }
 

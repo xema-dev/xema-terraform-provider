@@ -152,7 +152,9 @@ to the control plane, and control-plane-api is that workload: it creates the pro
 presenting the caller's own context, so the provider's org-admin token is what
 authorizes it, and no person is seeded as the project's member. The create is
 get-or-create on the key: a project that already holds it is adopted (with a
-warning) and its name and description are set to the configuration. The key is fixed
+warning) and its name and description are set to the configuration. An adopted
+project, or one imported, survives `terraform destroy`: destroy removes it from state
+with a warning and never deletes it; a project the resource created is deleted. The key is fixed
 at create, so setting or changing it replaces the project; the `installation`
 namespace is reserved and refused.
 
@@ -170,6 +172,7 @@ namespace is reserved and refused.
 | `xema_role`                     | `role`                  | authorization-api     |
 | `xema_role_assignment`          | `role-assignment`       | authorization-api     |
 | `xema_authorization_binding`    | `authorization-binding` | authorization-api     |
+| `xema_authorization_relationship` | `authorization-relationship` | authorization-api |
 | `xema_guardrail`                | `guardrail`             | authorization-api     |
 | `xema_service_principal`        | `service-principal`     | identity-api          |
 | `xema_federated_credential`     | (sub-resource of `service-principal`) | control-plane-api |
