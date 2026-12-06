@@ -102,6 +102,7 @@ func TestIdentityAttributesPlanAReplacement(t *testing.T) {
 		"xema_standing_grant":             {"subject_kind", "subject_ref", "capability", "environment", "credential_binding_id"},
 		"xema_service_consent":            {"principal"},
 		"xema_installation_binding":       {"role", "subject", "until"},
+		"xema_project":                    {"managed_key"},
 	}
 	schemas := resourceSchemas(t)
 	for typeName, names := range identity {

@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -34,10 +35,11 @@ func NewProjectResource() resource.Resource {
 	return &projectResource{}
 }
 
-// projectModel mirrors the project kind spec (name, description) plus the
-// server-owned physical id stored in state.
+// projectModel mirrors the project kind spec (name, description, managed key)
+// plus the server-owned physical id stored in state.
 type projectModel struct {
 	ID          types.String `tfsdk:"id"`
+	ManagedKey  types.String `tfsdk:"managed_key"`
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 }
@@ -48,13 +50,29 @@ func (r *projectResource) Metadata(_ context.Context, req resource.MetadataReque
 
 func (r *projectResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "A Xema project, managed through project-registry-api via the control plane.",
+		Description: "A Xema project, managed through project-registry-api via the control plane. " +
+			"With `managed_key` the project is service-managed: the control plane creates it on the " +
+			"caller's behalf, presenting the caller's context to project-registry as a workload, and " +
+			"no person is seeded as its member.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
 				Description: "Service-minted project id (the control-plane physical id).",
 				PlanModifiers: []planmodifier.String{
 					stringplanmodifier.UseStateForUnknown(),
+				},
+			},
+			"managed_key": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "The project's natural key, `<namespace>:<id>` (for example `forge:gim`), unique per org. " +
+					"The create is get-or-create on the key: a project that already holds it is adopted, and its " +
+					"name and description are set to the configuration. The key is fixed at create, so setting or " +
+					"changing it replaces the project. The `installation` namespace is reserved and refused. " +
+					"Null for a project created without one.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+					stringplanmodifier.RequiresReplaceIfConfigured(),
 				},
 			},
 			"name": schema.StringAttribute{
@@ -74,12 +92,41 @@ func (r *projectResource) Configure(_ context.Context, req resource.ConfigureReq
 	r.client = clientFromProviderData(req.ProviderData, orgScoped, &resp.Diagnostics)
 }
 
+// toSpec is the update spec: the key is fixed at create and never re-sent.
 func (m projectModel) toSpec() map[string]any {
 	spec := map[string]any{"name": m.Name.ValueString()}
 	if d := optString(m.Description); d != "" {
 		spec["description"] = d
 	}
 	return spec
+}
+
+// toCreateSpec adds the managed key, when one is configured, to the spec.
+func (m projectModel) toCreateSpec() map[string]any {
+	spec := m.toSpec()
+	if k := optString(m.ManagedKey); k != "" {
+		spec["managedKey"] = k
+	}
+	return spec
+}
+
+// fromResource copies the server's view into the model.
+func (m *projectModel) fromResource(res *client.Resource) {
+	m.ManagedKey = strOrNull(res.ManagedKey)
+	m.Name = types.StringValue(specString(res.Spec, "name"))
+	m.Description = strOrNull(specString(res.Spec, "description"))
+}
+
+// differsFrom reports whether the read-back project carries a name or a
+// configured description other than the plan's.
+func (m projectModel) differsFrom(res *client.Resource) bool {
+	if specString(res.Spec, "name") != m.Name.ValueString() {
+		return true
+	}
+	if m.Description.IsNull() || m.Description.IsUnknown() {
+		return false
+	}
+	return specString(res.Spec, "description") != m.Description.ValueString()
 }
 
 func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -89,20 +136,37 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		return
 	}
 
-	handle, err := r.client.Create(ctx, projectKind, plan.toSpec())
+	handle, err := r.client.Create(ctx, projectKind, plan.toCreateSpec())
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to create project", err.Error())
 		return
 	}
 	plan.ID = types.StringValue(handle.PhysicalID)
+	key := optString(plan.ManagedKey)
+	if key != "" && handle.ManagedKey != key {
+		resp.Diagnostics.AddError("Project created without its managed key",
+			fmt.Sprintf("project %s was answered with managed key %q, not the configured %q.", handle.PhysicalID, handle.ManagedKey, key))
+		return
+	}
 
 	res, err := r.client.Read(ctx, projectKind, handle.PhysicalID)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to read project after create", err.Error())
 		return
 	}
-	plan.Name = types.StringValue(specString(res.Spec, "name"))
-	plan.Description = strOrNull(specString(res.Spec, "description"))
+	// A keyed create is get-or-create: a project that already held the key is
+	// answered unchanged, so its attributes are brought to the configuration.
+	if key != "" && plan.differsFrom(res) {
+		res, err = r.client.Update(ctx, projectKind, handle.PhysicalID, plan.toSpec())
+		if err != nil {
+			resp.Diagnostics.AddError("Failed to update the adopted project",
+				fmt.Sprintf("project %s already held managed key %q; setting its name and description failed: %s", handle.PhysicalID, key, err.Error()))
+			return
+		}
+		resp.Diagnostics.AddWarning("Adopted an existing project",
+			fmt.Sprintf("project %s already held managed key %q; its name and description were set to the configuration.", handle.PhysicalID, key))
+	}
+	plan.fromResource(res)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -123,8 +187,7 @@ func (r *projectResource) Read(ctx context.Context, req resource.ReadRequest, re
 		return
 	}
 
-	state.Name = types.StringValue(specString(res.Spec, "name"))
-	state.Description = strOrNull(specString(res.Spec, "description"))
+	state.fromResource(res)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -140,8 +203,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		resp.Diagnostics.AddError("Failed to update project", err.Error())
 		return
 	}
-	plan.Name = types.StringValue(specString(res.Spec, "name"))
-	plan.Description = strOrNull(specString(res.Spec, "description"))
+	plan.fromResource(res)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
