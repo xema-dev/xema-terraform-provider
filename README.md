@@ -290,6 +290,12 @@ or key-order differences never show as drift.
 > token" for the operations it must hold): either may bind or unbind only what its own
 > bindings hold and may delegate, and anything else is refused 403. See
 > `docs/resources/authorization_binding.md`.
+> **`xema_authorization_relationship`** grants one admin-assignable relation (`relation`) to one member, one team or
+> the organization's guests (`subject = { kind, ref }`) on one object of the org (`object = { type, id }`), with an
+> optional `expires_at`: the grant an org admin makes in the console's Authorization screen. Every attribute
+> replaces it. A create never adopts a standing assignment (409): import it by assignment id. The credential is an
+> org admin's token or an org service principal's own token; a refusal is final. See
+> `docs/resources/authorization_relationship.md`.
 > **`xema_guardrail`** narrows what roles confer: `effect` (`deny`, `ask`, `cap` or `require`; `cap` is a
 > boundary, there is no boundary resource), `applies` (`actions`, optional `principals`, `subject_kind`,
 > `environment_ref`), optional `scope_ref`, `parameters` and `until`. Only `parameters` and `until` change in
