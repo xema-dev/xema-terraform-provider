@@ -52,6 +52,17 @@ resource "xema_authorization_binding" "pipeline" {
   }
 }
 
+# An installed biome's role, by its name: no role definition id to copy.
+resource "xema_authorization_binding" "finance_managers" {
+  target_kind = "named"
+  role_name   = "field-reporting:finance-manager"
+
+  principal = {
+    kind = "team"
+    ref  = xema_team.finance.id
+  }
+}
+
 resource "xema_authorization_binding" "billing_reader" {
   target_kind = "capability"
   capability  = "billing.read"
@@ -78,8 +89,11 @@ resource "xema_authorization_binding" "billing_reader" {
 
 Every optional attribute replaces the binding when it changes.
 
-- `target_kind` (String) `role` (default) or `capability`.
+- `target_kind` (String) `role` (default), `named` or `capability`.
 - `definition_id` (String) The role definition id; required with `target_kind = "role"`, refused otherwise.
+- `role_name` (String) An installed biome's role by its name, `<domain>:<role>` (a lower-case biome domain and a
+  kebab-case role); required with `target_kind = "named"`, refused otherwise. See
+  [Binding a biome's role by its name](#binding-a-biomes-role-by-its-name).
 - `capability` (String) The capability; required with `target_kind = "capability"`, refused otherwise.
 - `scope_ref` (String) The scope the binding is held at. Unset is the organization root, which reads back.
 - `environment_ref` (String) The environment the binding is held in. Unset is every environment.
@@ -94,6 +108,34 @@ Every optional attribute replaces the binding when it changes.
 - `actions` (Set of String) The actions the binding resolves to, as the service reports them.
 - `resolution_state` (String) The binding's resolution state. `held_widening` means the binding exists but is held;
   a refresh then warns.
+
+## Binding a biome's role by its name
+
+A biome installed in the organization offers the roles its manifest declares as `<domain>:<role>`, for example
+`field-reporting:finance-manager`. `target_kind = "named"` with `role_name` binds that role by its name, so the
+configuration never copies a role definition id, which differs per organization and per install.
+
+- **The plan checks the name.** A plan that creates the binding (a new resource or a replacement) asks the control
+  plane whether a biome installed in the organization offers the role, by the same check a stack plan runs
+  (`POST /control-plane/resources/authorization-binding/resolvable`). When none does, the plan fails on `role_name`
+  with `ROLE_NAME_UNRESOLVED`, naming the biome and the role:
+
+  ```text
+  Error: Role name does not resolve
+    ROLE_NAME_UNRESOLVED: Role "finance-managr" of biome "field-reporting" (field-reporting:finance-managr) is not
+    offered in organization <org>: no biome installed in it declares that role. Install the biome, or name a role
+    it declares.
+  ```
+
+  A name that is not `<domain>:<role>`, or that takes the reserved `builtin` domain, fails validation before any
+  call. A control plane that predates the check answers 404; the plan then warns and the binding door judges the
+  name at apply (400 `BINDING_TARGET_NOT_ADMITTED`, naming the biome and the role).
+- **The name is resolved live.** The binding grants what the role grants now. When the biome is uninstalled, the
+  binding stays and grants nothing; when it is installed again, the same binding grants again, with no new apply.
+  A refresh of a standing binding does not re-check the name, so an uninstall never fails an unrelated plan.
+- **Authority.** As for a role definition: the credential's own holdings must cover, and may delegate, the actions
+  the role resolves to when the binding is written. The plan's check reads only; a service principal needs
+  `authorization:role-definition.org.list@1` for it, which a create already needs.
 
 ## Import
 
