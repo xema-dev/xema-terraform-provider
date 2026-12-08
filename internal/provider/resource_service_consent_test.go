@@ -168,10 +168,6 @@ func TestServiceConsentRevokeOther404IsAnError(t *testing.T) {
 	}
 }
 
-func lentPutBody(_ *testing.T, call seenCall) map[string]any {
-	return call.Body
-}
-
 func TestServiceConsentRunRootApproval(t *testing.T) {
 	ctx := context.Background()
 	srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
@@ -185,7 +181,7 @@ func TestServiceConsentRunRootApproval(t *testing.T) {
 	if created.Diagnostics.HasError() {
 		t.Fatalf("lend: %v", created.Diagnostics)
 	}
-	if body := lentPutBody(t, srv.called(http.MethodPut)[0]); body != nil {
+	if body := srv.called(http.MethodPut)[0].Body; body != nil {
 		t.Errorf("absent run_root_approval must send no field, got %v", body)
 	}
 	var got serviceConsentModel
@@ -204,7 +200,7 @@ func TestServiceConsentRunRootApproval(t *testing.T) {
 		t.Fatalf("update: %v", up.Diagnostics)
 	}
 	puts := srv.called(http.MethodPut)
-	if body := lentPutBody(t, puts[len(puts)-1]); body["runRootApproval"] != "person" {
+	if body := puts[len(puts)-1].Body; body["runRootApproval"] != "person" {
 		t.Errorf("body = %v", body)
 	}
 	var after serviceConsentModel
@@ -230,5 +226,38 @@ func TestServiceConsentRunRootApprovalIsValidatedAndInPlace(t *testing.T) {
 		if resp.Diagnostics.HasError() != bad {
 			t.Errorf("%q: error = %v", val, resp.Diagnostics)
 		}
+	}
+}
+
+// An older biome-host drops the field and answers without it: a configured
+// value is an error, never recorded as applied.
+func TestServiceConsentRunRootApprovalUnacknowledgedIsAnError(t *testing.T) {
+	srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
+		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z"})
+	})
+	r := newServiceConsentResource(srv)
+	sch := schemaOf(t, r)
+	m := consentModel(false)
+	m.RunRootApproval = types.StringValue("person")
+	plan := tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, m).Raw}
+
+	created := resource.CreateResponse{State: stateFrom(t, sch, consentModel(false))}
+	r.Create(context.Background(), resource.CreateRequest{Plan: plan}, &created)
+	if !created.Diagnostics.HasError() || !strings.Contains(created.Diagnostics.Errors()[0].Summary(), "run_root_approval") {
+		t.Fatalf("create: %v", created.Diagnostics)
+	}
+	if !created.State.Raw.IsNull() && created.State.Raw.Equal(stateFrom(t, sch, m).Raw) {
+		t.Error("person must not be recorded as applied")
+	}
+
+	up := resource.UpdateResponse{State: stateFrom(t, sch, consentModel(true))}
+	r.Update(context.Background(), resource.UpdateRequest{Plan: plan, State: up.State}, &up)
+	if !up.Diagnostics.HasError() {
+		t.Fatalf("update must refuse an unacknowledged value")
+	}
+	var got serviceConsentModel
+	up.State.Get(context.Background(), &got)
+	if got.RunRootApproval.ValueString() != "pipeline" {
+		t.Errorf("state must keep the prior value, got %v", got.RunRootApproval)
 	}
 }

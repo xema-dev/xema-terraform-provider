@@ -8,6 +8,8 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
@@ -111,6 +113,21 @@ func (m *serviceConsentModel) apply(c *client.ServiceConsent) {
 	m.setRunRootApproval(c)
 }
 
+// unacknowledged adds an error when a run_root_approval was sent and the API's
+// answer leaves it out: an older biome-host drops the field, so recording the
+// configured value would show a policy (e.g. `person`) that is not in force.
+func (m *serviceConsentModel) unacknowledged(c *client.ServiceConsent, diags *diag.Diagnostics) bool {
+	sent := m.runRootApprovalToSend()
+	if sent == "" || c.RunRootApproval != "" {
+		return false
+	}
+	diags.AddAttributeError(path.Root("run_root_approval"), "The API did not acknowledge run_root_approval",
+		"The lend was sent with run_root_approval = \""+sent+"\" but the answer does not state it, so this biome-host "+
+			"release does not know the field and the policy is not in force. Apply it against a biome-host release that "+
+			"accepts `runRootApproval`, or remove the attribute.")
+	return true
+}
+
 // setRunRootApproval shows what the API answered; a server that states nothing
 // leaves a configured value as it is and an unknown one null.
 func (m *serviceConsentModel) setRunRootApproval(c *client.ServiceConsent) {
@@ -141,6 +158,9 @@ func (r *serviceConsentResource) Create(ctx context.Context, req resource.Create
 		addGatewayError(&resp.Diagnostics, err, "Failed to lend service consent")
 		return
 	}
+	if plan.unacknowledged(c, &resp.Diagnostics) {
+		return
+	}
 	plan.apply(c)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
@@ -161,6 +181,9 @@ func (r *serviceConsentResource) Update(ctx context.Context, req resource.Update
 	c, err := r.client.LendServiceConsent(ctx, plan.Principal.ValueString(), plan.runRootApprovalToSend())
 	if err != nil {
 		addGatewayError(&resp.Diagnostics, err, "Failed to update service consent")
+		return
+	}
+	if plan.unacknowledged(c, &resp.Diagnostics) {
 		return
 	}
 	plan.setRunRootApproval(c)
