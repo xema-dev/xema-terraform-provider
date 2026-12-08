@@ -24,7 +24,7 @@ func consentModel(known bool) serviceConsentModel {
 	m := serviceConsentModel{
 		ID: types.StringUnknown(), Principal: types.StringValue("sp-ci"),
 		LenderSubjectID: types.StringUnknown(), DelegationState: types.StringUnknown(), LentAt: types.StringUnknown(),
-		RunRootApproval: types.StringUnknown(),
+		RunRootApproval: types.StringValue("pipeline"),
 	}
 	if known {
 		m.ID = types.StringValue("sp-ci")
@@ -62,7 +62,7 @@ func TestServiceConsentLendReadRevoke(t *testing.T) {
 			writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "ended", "lentAt": "2026-11-30T12:00:00.000Z"})
 			return
 		}
-		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z"})
+		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z", "runRootApproval": "pipeline"})
 	})
 	r := newServiceConsentResource(srv)
 	created := lendConsent(t, r)
@@ -170,23 +170,23 @@ func TestServiceConsentRevokeOther404IsAnError(t *testing.T) {
 
 func TestServiceConsentRunRootApproval(t *testing.T) {
 	ctx := context.Background()
-	srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
-		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z", "runRootApproval": "person"})
+	srv := newFakeKindServer(t, func(c seenCall, w http.ResponseWriter) {
+		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z", "runRootApproval": c.Body["runRootApproval"]})
 	})
 	r := newServiceConsentResource(srv)
 	sch := schemaOf(t, r)
 
-	// Absent: nothing is sent and the API's answer is read back.
+	// Absent in configuration: the default `pipeline` is always sent and read back.
 	created := lendConsent(t, r)
 	if created.Diagnostics.HasError() {
 		t.Fatalf("lend: %v", created.Diagnostics)
 	}
-	if body := srv.called(http.MethodPut)[0].Body; body != nil {
-		t.Errorf("absent run_root_approval must send no field, got %v", body)
+	if body := srv.called(http.MethodPut)[0].Body; body["runRootApproval"] != "pipeline" {
+		t.Errorf("the default must be sent, got %v", body)
 	}
 	var got serviceConsentModel
 	created.State.Get(ctx, &got)
-	if got.RunRootApproval.ValueString() != "person" {
+	if got.RunRootApproval.ValueString() != "pipeline" {
 		t.Errorf("read back = %v", got.RunRootApproval)
 	}
 
@@ -216,8 +216,8 @@ func TestServiceConsentRunRootApprovalIsValidatedAndInPlace(t *testing.T) {
 	if !ok {
 		t.Fatal("run_root_approval must be a string attribute")
 	}
-	if !attr.Optional || !attr.Computed || len(attr.Validators) != 1 || len(attr.PlanModifiers) != 0 {
-		t.Errorf("optional and computed, one validator, no RequiresReplace: %+v", attr)
+	if !attr.Optional || !attr.Computed || attr.Default == nil || len(attr.Validators) != 1 || len(attr.PlanModifiers) != 0 {
+		t.Errorf("optional with a default, one validator, no RequiresReplace: %+v", attr)
 	}
 	v := attr.Validators[0]
 	for val, bad := range map[string]bool{"pipeline": false, "person": false, "robot": true} {
@@ -255,9 +255,42 @@ func TestServiceConsentRunRootApprovalUnacknowledgedIsAnError(t *testing.T) {
 	if !up.Diagnostics.HasError() {
 		t.Fatalf("update must refuse an unacknowledged value")
 	}
+	if d := up.Diagnostics.Errors()[0].Detail(); strings.Contains(d, "no state") || strings.Contains(d, "revoke") {
+		t.Errorf("update detail must not send the operator to revoke: %q", d)
+	}
+	if d := created.Diagnostics.Errors()[0].Detail(); !strings.Contains(d, "revoke") {
+		t.Errorf("create detail must say how to recover: %q", d)
+	}
 	var got serviceConsentModel
 	up.State.Get(context.Background(), &got)
 	if got.RunRootApproval.ValueString() != "pipeline" {
 		t.Errorf("state must keep the prior value, got %v", got.RunRootApproval)
+	}
+}
+
+// A sent `pipeline` the answer omits is what an older server does anyway: no
+// error, and the default is recorded.
+func TestServiceConsentPipelineDefaultAgainstAnOlderServer(t *testing.T) {
+	srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
+		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z"})
+	})
+	r := newServiceConsentResource(srv)
+	sch := schemaOf(t, r)
+	prior := consentModel(true)
+	prior.RunRootApproval = types.StringNull()
+	st := stateFrom(t, sch, prior)
+	up := resource.UpdateResponse{State: st}
+	r.Update(context.Background(), resource.UpdateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, consentModel(true)).Raw}, State: st}, &up)
+	if up.Diagnostics.HasError() {
+		t.Fatalf("update: %v", up.Diagnostics)
+	}
+	var got serviceConsentModel
+	up.State.Get(context.Background(), &got)
+	if got.RunRootApproval.ValueString() != "pipeline" {
+		t.Errorf("state = %v", got.RunRootApproval)
+	}
+	created := lendConsent(t, r)
+	if created.Diagnostics.HasError() {
+		t.Fatalf("create: %v", created.Diagnostics)
 	}
 }

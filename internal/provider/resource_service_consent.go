@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -75,10 +76,11 @@ func (r *serviceConsentResource) Schema(_ context.Context, _ resource.SchemaRequ
 			"run_root_approval": schema.StringAttribute{
 				Optional: true,
 				Computed: true,
+				Default:  stringdefault.StaticString("pipeline"),
 				Description: "Who approves the run root of the installations this principal's pipeline applies: " +
-					"`pipeline` (also when absent) lends the approval to the pipeline, accountable to the lending " +
+					"`pipeline` (the default) lends the approval to the pipeline, accountable to the lending " +
 					"administrator; `person` is the org's policy that a person approves. A change updates the lend in " +
-					"place. Absent on the first lend sends nothing and the API's default (`pipeline`) applies and is read back; to return to it later, set `pipeline`.",
+					"place. Defaults to `pipeline` and is always sent: a lend replaces the previous one, so removing the attribute after `person` plans a change back to `pipeline`.",
 				Validators: []validator.String{stringOneOfValidator{allowed: []string{"pipeline", "person"}}},
 			},
 			"lender_subject_id": schema.StringAttribute{
@@ -113,18 +115,27 @@ func (m *serviceConsentModel) apply(c *client.ServiceConsent) {
 	m.setRunRootApproval(c)
 }
 
-// unacknowledged adds an error when a run_root_approval was sent and the API's
-// answer leaves it out: an older biome-host drops the field, so recording the
-// configured value would show a policy (e.g. `person`) that is not in force.
-func (m *serviceConsentModel) unacknowledged(c *client.ServiceConsent, diags *diag.Diagnostics) bool {
+// unacknowledged adds an error when a non-default run_root_approval was sent
+// and the API's answer leaves it out: an older biome-host drops the field, so
+// recording `person` would show a policy that is not in force. A sent
+// `pipeline` the answer omits is what such a server does anyway, so it is
+// accepted. updating says whether prior state survives the refusal.
+func (m *serviceConsentModel) unacknowledged(c *client.ServiceConsent, updating bool, diags *diag.Diagnostics) bool {
 	sent := m.runRootApprovalToSend()
-	if sent == "" || c.RunRootApproval != "" {
+	if sent == "" || sent == "pipeline" || c.RunRootApproval != "" {
 		return false
 	}
-	diags.AddAttributeError(path.Root("run_root_approval"), "The API did not acknowledge run_root_approval",
-		"The lend was sent with run_root_approval = \""+sent+"\" but the answer does not state it, so this biome-host "+
-			"release does not know the field and the policy is not in force. Apply it against a biome-host release that "+
-			"accepts `runRootApproval`, or remove the attribute.")
+	detail := "The lend was sent with run_root_approval = \"" + sent + "\" but the answer does not state it, so this " +
+		"biome-host release does not know the field and the policy is not in force. "
+	if updating {
+		detail += "The lend and Terraform's state are unchanged (the earlier approval policy stands); apply again " +
+			"once biome-host accepts `runRootApproval`."
+	} else {
+		detail += "The lend itself is held on the server (under the pipeline policy) and Terraform has no state for " +
+			"it: revoke it (`DELETE` the service consent) before retrying against a biome-host release that " +
+			"accepts `runRootApproval`."
+	}
+	diags.AddAttributeError(path.Root("run_root_approval"), "The API did not acknowledge run_root_approval", detail)
 	return true
 }
 
@@ -139,7 +150,8 @@ func (m *serviceConsentModel) setRunRootApproval(c *client.ServiceConsent) {
 	}
 }
 
-// runRootApprovalToSend is the configured value, or empty so the field is omitted.
+// runRootApprovalToSend is the planned value, always sent (the default is
+// `pipeline`); empty only for an unknown or null plan, which sends nothing.
 func (m *serviceConsentModel) runRootApprovalToSend() string {
 	if m.RunRootApproval.IsNull() || m.RunRootApproval.IsUnknown() {
 		return ""
@@ -158,7 +170,7 @@ func (r *serviceConsentResource) Create(ctx context.Context, req resource.Create
 		addGatewayError(&resp.Diagnostics, err, "Failed to lend service consent")
 		return
 	}
-	if plan.unacknowledged(c, &resp.Diagnostics) {
+	if plan.unacknowledged(c, false, &resp.Diagnostics) {
 		return
 	}
 	plan.apply(c)
@@ -183,7 +195,7 @@ func (r *serviceConsentResource) Update(ctx context.Context, req resource.Update
 		addGatewayError(&resp.Diagnostics, err, "Failed to update service consent")
 		return
 	}
-	if plan.unacknowledged(c, &resp.Diagnostics) {
+	if plan.unacknowledged(c, true, &resp.Diagnostics) {
 		return
 	}
 	plan.setRunRootApproval(c)
