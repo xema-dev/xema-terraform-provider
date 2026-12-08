@@ -148,6 +148,10 @@ type ServiceConsent struct {
 	LenderSubjectID string `json:"lenderSubjectId"`
 	DelegationState string `json:"delegationState"`
 	LentAt          string `json:"lentAt"`
+	// RunRootApproval is who approves the run root of the installations the
+	// principal's pipeline applies ("pipeline" or "person"); empty when the API
+	// does not state it.
+	RunRootApproval string `json:"runRootApproval,omitempty"`
 }
 
 func (c *Client) serviceConsentPath(principal string) (string, error) {
@@ -159,14 +163,19 @@ func (c *Client) serviceConsentPath(principal string) (string, error) {
 
 // LendServiceConsent lends the caller's consent right to principal
 // (PUT /orgs/{orgId}/service-consents/{principal}, serviceConsent.lend). The API
-// admits only a person's own user token; its refusal is returned as is.
-func (c *Client) LendServiceConsent(ctx context.Context, principal string) (*ServiceConsent, error) {
+// admits only a person's own user token; its refusal is returned as is. A
+// non-empty runRootApproval is sent as `runRootApproval`; empty sends no body.
+func (c *Client) LendServiceConsent(ctx context.Context, principal, runRootApproval string) (*ServiceConsent, error) {
 	p, err := c.serviceConsentPath(principal)
 	if err != nil {
 		return nil, err
 	}
+	var body any
+	if runRootApproval != "" {
+		body = map[string]string{"runRootApproval": runRootApproval}
+	}
 	var out ServiceConsent
-	if err := c.doService(ctx, http.MethodPut, serviceBiomeHostAPI, p, nil, &out); err != nil {
+	if err := c.doService(ctx, http.MethodPut, serviceBiomeHostAPI, p, body, &out); err != nil {
 		return nil, err
 	}
 	return &out, nil

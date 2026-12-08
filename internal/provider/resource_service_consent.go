@@ -8,10 +8,13 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
@@ -40,6 +43,7 @@ type serviceConsentModel struct {
 	LenderSubjectID types.String `tfsdk:"lender_subject_id"`
 	DelegationState types.String `tfsdk:"delegation_state"`
 	LentAt          types.String `tfsdk:"lent_at"`
+	RunRootApproval types.String `tfsdk:"run_root_approval"`
 }
 
 func (r *serviceConsentResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -67,6 +71,15 @@ func (r *serviceConsentResource) Schema(_ context.Context, _ resource.SchemaRequ
 				Required:      true,
 				Description:   "The service principal id the right is lent to. A change replaces the lend.",
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			"run_root_approval": schema.StringAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "Who approves the run root of the installations this principal's pipeline applies: " +
+					"`pipeline` (also when absent) lends the approval to the pipeline, accountable to the lending " +
+					"administrator; `person` is the org's policy that a person approves. A change updates the lend in " +
+					"place. Absent on the first lend sends nothing and the API's default (`pipeline`) applies and is read back; to return to it later, set `pipeline`.",
+				Validators: []validator.String{stringOneOfValidator{allowed: []string{"pipeline", "person"}}},
 			},
 			"lender_subject_id": schema.StringAttribute{
 				Computed:      true,
@@ -97,6 +110,41 @@ func (m *serviceConsentModel) apply(c *client.ServiceConsent) {
 	m.LenderSubjectID = types.StringValue(c.LenderSubjectID)
 	m.DelegationState = types.StringValue(c.DelegationState)
 	m.LentAt = types.StringValue(c.LentAt)
+	m.setRunRootApproval(c)
+}
+
+// unacknowledged adds an error when a run_root_approval was sent and the API's
+// answer leaves it out: an older biome-host drops the field, so recording the
+// configured value would show a policy (e.g. `person`) that is not in force.
+func (m *serviceConsentModel) unacknowledged(c *client.ServiceConsent, diags *diag.Diagnostics) bool {
+	sent := m.runRootApprovalToSend()
+	if sent == "" || c.RunRootApproval != "" {
+		return false
+	}
+	diags.AddAttributeError(path.Root("run_root_approval"), "The API did not acknowledge run_root_approval",
+		"The lend was sent with run_root_approval = \""+sent+"\" but the answer does not state it, so this biome-host "+
+			"release does not know the field and the policy is not in force. Apply it against a biome-host release that "+
+			"accepts `runRootApproval`, or remove the attribute.")
+	return true
+}
+
+// setRunRootApproval shows what the API answered; a server that states nothing
+// leaves a configured value as it is and an unknown one null.
+func (m *serviceConsentModel) setRunRootApproval(c *client.ServiceConsent) {
+	switch {
+	case c.RunRootApproval != "":
+		m.RunRootApproval = types.StringValue(c.RunRootApproval)
+	case m.RunRootApproval.IsUnknown():
+		m.RunRootApproval = types.StringNull()
+	}
+}
+
+// runRootApprovalToSend is the configured value, or empty so the field is omitted.
+func (m *serviceConsentModel) runRootApprovalToSend() string {
+	if m.RunRootApproval.IsNull() || m.RunRootApproval.IsUnknown() {
+		return ""
+	}
+	return m.RunRootApproval.ValueString()
 }
 
 func (r *serviceConsentResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -105,9 +153,12 @@ func (r *serviceConsentResource) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	c, err := r.client.LendServiceConsent(ctx, plan.Principal.ValueString())
+	c, err := r.client.LendServiceConsent(ctx, plan.Principal.ValueString(), plan.runRootApprovalToSend())
 	if err != nil {
 		addGatewayError(&resp.Diagnostics, err, "Failed to lend service consent")
+		return
+	}
+	if plan.unacknowledged(c, &resp.Diagnostics) {
 		return
 	}
 	plan.apply(c)
@@ -118,10 +169,25 @@ func (r *serviceConsentResource) Create(ctx context.Context, req resource.Create
 func (r *serviceConsentResource) Read(_ context.Context, _ resource.ReadRequest, _ *resource.ReadResponse) {
 }
 
-// Update is never planned: the principal requires replacement and the rest is computed.
-func (r *serviceConsentResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("Service consents are immutable",
-		"A lend has no field to change; a different principal replaces the resource.")
+// Update lends again with the new run-root approval: the API accepts the same
+// administrator's lend again, so the right never lapses (no replace). The
+// computed fields keep their state values.
+func (r *serviceConsentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan serviceConsentModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	c, err := r.client.LendServiceConsent(ctx, plan.Principal.ValueString(), plan.runRootApprovalToSend())
+	if err != nil {
+		addGatewayError(&resp.Diagnostics, err, "Failed to update service consent")
+		return
+	}
+	if plan.unacknowledged(c, &resp.Diagnostics) {
+		return
+	}
+	plan.setRunRootApproval(c)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 // serviceConsentNotLent is the code of the 404 the API answers when no lend stands.

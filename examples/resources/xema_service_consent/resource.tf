@@ -4,3 +4,11 @@
 resource "xema_service_consent" "ci" {
   principal = xema_service_principal.ci.id
 }
+
+# run_root_approval is optional: absent or "pipeline" lets the pipeline approve the run root of the
+# installations it applies, accountable to the lending administrator; "person" is the org's policy
+# that a person approves. A change updates the lend in place.
+resource "xema_service_consent" "ci_person_approves" {
+  principal         = xema_service_principal.ci_strict.id
+  run_root_approval = "person"
+}
