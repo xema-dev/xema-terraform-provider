@@ -10,6 +10,8 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -22,12 +24,14 @@ func consentModel(known bool) serviceConsentModel {
 	m := serviceConsentModel{
 		ID: types.StringUnknown(), Principal: types.StringValue("sp-ci"),
 		LenderSubjectID: types.StringUnknown(), DelegationState: types.StringUnknown(), LentAt: types.StringUnknown(),
+		RunRootApproval: types.StringUnknown(),
 	}
 	if known {
 		m.ID = types.StringValue("sp-ci")
 		m.LenderSubjectID = types.StringValue("user-1")
 		m.DelegationState = types.StringValue("held")
 		m.LentAt = types.StringValue("2026-11-30T12:00:00.000Z")
+		m.RunRootApproval = types.StringValue("pipeline")
 	}
 	return m
 }
@@ -161,5 +165,70 @@ func TestServiceConsentRevokeOther404IsAnError(t *testing.T) {
 				t.Error("the resource must stay in state")
 			}
 		})
+	}
+}
+
+func lentPutBody(_ *testing.T, call seenCall) map[string]any {
+	return call.Body
+}
+
+func TestServiceConsentRunRootApproval(t *testing.T) {
+	ctx := context.Background()
+	srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
+		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z", "runRootApproval": "person"})
+	})
+	r := newServiceConsentResource(srv)
+	sch := schemaOf(t, r)
+
+	// Absent: nothing is sent and the API's answer is read back.
+	created := lendConsent(t, r)
+	if created.Diagnostics.HasError() {
+		t.Fatalf("lend: %v", created.Diagnostics)
+	}
+	if body := lentPutBody(t, srv.called(http.MethodPut)[0]); body != nil {
+		t.Errorf("absent run_root_approval must send no field, got %v", body)
+	}
+	var got serviceConsentModel
+	created.State.Get(ctx, &got)
+	if got.RunRootApproval.ValueString() != "person" {
+		t.Errorf("read back = %v", got.RunRootApproval)
+	}
+
+	// Update in place sends the value and reads it back.
+	plan := got
+	plan.RunRootApproval = types.StringValue("person")
+	st := created.State
+	up := resource.UpdateResponse{State: st}
+	r.Update(ctx, resource.UpdateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, plan).Raw}, State: st}, &up)
+	if up.Diagnostics.HasError() {
+		t.Fatalf("update: %v", up.Diagnostics)
+	}
+	puts := srv.called(http.MethodPut)
+	if body := lentPutBody(t, puts[len(puts)-1]); body["runRootApproval"] != "person" {
+		t.Errorf("body = %v", body)
+	}
+	var after serviceConsentModel
+	up.State.Get(ctx, &after)
+	if after.RunRootApproval.ValueString() != "person" {
+		t.Errorf("after = %+v", after)
+	}
+}
+
+func TestServiceConsentRunRootApprovalIsValidatedAndInPlace(t *testing.T) {
+	r := &serviceConsentResource{}
+	attr, ok := schemaOf(t, r).Attributes["run_root_approval"].(schema.StringAttribute)
+	if !ok {
+		t.Fatal("run_root_approval must be a string attribute")
+	}
+	if !attr.Optional || !attr.Computed || len(attr.Validators) != 1 || len(attr.PlanModifiers) != 0 {
+		t.Errorf("optional and computed, one validator, no RequiresReplace: %+v", attr)
+	}
+	v := attr.Validators[0]
+	for val, bad := range map[string]bool{"pipeline": false, "person": false, "robot": true} {
+		resp := validator.StringResponse{}
+		v.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(val)}, &resp)
+		if resp.Diagnostics.HasError() != bad {
+			t.Errorf("%q: error = %v", val, resp.Diagnostics)
+		}
 	}
 }

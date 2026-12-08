@@ -302,7 +302,9 @@ or key-order differences never show as drift.
 > (`principal`) through biome-host-api (`api_base_url`), so pipeline installs settle consent. The API admits
 > it only for a person's own user token holding `biome:service-consent.lend@1`; a service or delegation
 > token is refused and the API's error is shown. The API has no read, so state is kept as the lend answered
-> it and a revocation made elsewhere is not detected. Destroying it revokes the lend.
+> it and a revocation made elsewhere is not detected. Optional `run_root_approval` (`pipeline`, the default, or
+> `person`) says who approves the run root of the installations its pipeline applies; a change lends again in place.
+> Destroying it revokes the lend.
 > **`xema_authorization_binding`** binds a role definition or a capability to one principal
 > (`target_kind`, `definition_id` or `capability`, `principal = { kind, ref }`), with
 > optional `scope_ref`, `environment_ref`, `until`, `where` and `except`. Every attribute

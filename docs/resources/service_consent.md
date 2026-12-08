@@ -14,6 +14,12 @@ revoked or their rights end.
 resource "xema_service_consent" "ci" {
   principal = xema_service_principal.ci.id
 }
+
+# The org's policy is that a person approves the run root of an installation.
+resource "xema_service_consent" "ci_person_approves" {
+  principal         = xema_service_principal.ci2.id
+  run_root_approval = "person"
+}
 ```
 
 ## Schema
@@ -21,6 +27,10 @@ resource "xema_service_consent" "ci" {
 ### Required
 
 - `principal` (String) The service principal id the right is lent to. A change replaces the lend.
+
+### Optional
+
+- `run_root_approval` (String) Who approves the run root of the installations this principal's pipeline applies: `pipeline` (also the default when absent) lends the approval to the pipeline, accountable to the lending administrator; `person` is the org's policy that a person approves. Sent as `runRootApproval` and read back from the response. A change updates the lend in place (the same administrator lends again; no replace, so there is no window without consent). Absent on the first lend sends nothing; to return to the default later, set `pipeline`.
 
 ### Read-Only
 
