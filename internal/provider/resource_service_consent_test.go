@@ -255,9 +255,42 @@ func TestServiceConsentRunRootApprovalUnacknowledgedIsAnError(t *testing.T) {
 	if !up.Diagnostics.HasError() {
 		t.Fatalf("update must refuse an unacknowledged value")
 	}
+	if d := up.Diagnostics.Errors()[0].Detail(); strings.Contains(d, "no state") || strings.Contains(d, "revoke") {
+		t.Errorf("update detail must not send the operator to revoke: %q", d)
+	}
+	if d := created.Diagnostics.Errors()[0].Detail(); !strings.Contains(d, "revoke") {
+		t.Errorf("create detail must say how to recover: %q", d)
+	}
 	var got serviceConsentModel
 	up.State.Get(context.Background(), &got)
 	if got.RunRootApproval.ValueString() != "pipeline" {
 		t.Errorf("state must keep the prior value, got %v", got.RunRootApproval)
+	}
+}
+
+// A sent `pipeline` the answer omits is what an older server does anyway: no
+// error, and the default is recorded.
+func TestServiceConsentPipelineDefaultAgainstAnOlderServer(t *testing.T) {
+	srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
+		writeData(w, map[string]any{"orgId": "org-1", "principal": "sp-ci", "lenderSubjectId": "user-1", "delegationState": "held", "lentAt": "2026-11-30T12:00:00.000Z"})
+	})
+	r := newServiceConsentResource(srv)
+	sch := schemaOf(t, r)
+	prior := consentModel(true)
+	prior.RunRootApproval = types.StringNull()
+	st := stateFrom(t, sch, prior)
+	up := resource.UpdateResponse{State: st}
+	r.Update(context.Background(), resource.UpdateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, consentModel(true)).Raw}, State: st}, &up)
+	if up.Diagnostics.HasError() {
+		t.Fatalf("update: %v", up.Diagnostics)
+	}
+	var got serviceConsentModel
+	up.State.Get(context.Background(), &got)
+	if got.RunRootApproval.ValueString() != "pipeline" {
+		t.Errorf("state = %v", got.RunRootApproval)
+	}
+	created := lendConsent(t, r)
+	if created.Diagnostics.HasError() {
+		t.Fatalf("create: %v", created.Diagnostics)
 	}
 }
