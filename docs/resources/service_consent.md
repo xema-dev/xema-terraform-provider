@@ -30,7 +30,7 @@ resource "xema_service_consent" "ci_person_approves" {
 
 ### Optional
 
-- `run_root_approval` (String) Who approves the run root of the installations this principal's pipeline applies: `pipeline` (also the default when absent) lends the approval to the pipeline, accountable to the lending administrator; `person` is the org's policy that a person approves. Sent as `runRootApproval` and read back from the response. A change updates the lend in place (the same administrator lends again; no replace, so there is no window without consent). Absent on the first lend sends nothing; to return to the default later, set `pipeline`.
+- `run_root_approval` (String) Who approves the run root of the installations this principal's pipeline applies: `pipeline` (the default) lends the approval to the pipeline, accountable to the lending administrator; `person` is the org's policy that a person approves. Sent as `runRootApproval` and read back from the response. A change updates the lend in place (the same administrator lends again; no replace, so there is no window without consent). Always sent: a lend replaces the previous one, so removing the attribute after `person` plans a change back to `pipeline`.
 
 ### Read-Only
 
