@@ -5,6 +5,9 @@ package provider
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"unicode"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -12,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
@@ -42,6 +46,50 @@ type orgModel struct {
 	DisplayName types.String         `tfsdk:"display_name"`
 	Domain      types.String         `tfsdk:"domain"`
 	Metadata    jsontypes.Normalized `tfsdk:"metadata"`
+}
+
+// orgResourceModel is the resource's model: the org kind spec plus the
+// create-only `owner`. The data source keeps using orgModel, which has no owner.
+type orgResourceModel struct {
+	ID          types.String         `tfsdk:"id"`
+	Name        types.String         `tfsdk:"name"`
+	DisplayName types.String         `tfsdk:"display_name"`
+	Domain      types.String         `tfsdk:"domain"`
+	Metadata    jsontypes.Normalized `tfsdk:"metadata"`
+	Owner       *orgOwnerModel       `tfsdk:"owner"`
+}
+
+// orgOwnerModel is the org's first owner, a person named by email.
+type orgOwnerModel struct {
+	Email types.String `tfsdk:"email"`
+}
+
+// ownerEmailValidator refuses a value that cannot be an email address: empty,
+// with whitespace or control characters, or without a local part, an "@" and a
+// domain. The service stays the authority and judges the address again.
+type ownerEmailValidator struct{}
+
+func (ownerEmailValidator) Description(context.Context) string {
+	return "must be an email address: a local part, \"@\" and a domain, with no whitespace"
+}
+
+func (v ownerEmailValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (ownerEmailValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	value := req.ConfigValue.ValueString()
+	at := strings.LastIndex(value, "@")
+	if at < 1 || at == len(value)-1 || strings.ContainsFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) {
+		// The value is not echoed: it is a person's address.
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid owner email",
+			fmt.Sprintf("%s must be an email address: a local part, \"@\" and a domain, with no whitespace.", req.Path))
+	}
 }
 
 func (r *orgResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -82,6 +130,23 @@ func (r *orgResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				CustomType:  jsontypes.NormalizedType{},
 				Description: "Optional free-form metadata as a JSON object.",
 			},
+			"owner": schema.SingleNestedAttribute{
+				Optional: true,
+				Description: "The org's first owner, a person named by email, applied only at creation: an existing verified " +
+					"account becomes the owner (member); a new address receives an owner invitation and a set-password mail " +
+					"(invited). A platform_owner claim never confers org membership. It is create-only: changing or " +
+					"removing it after creation does not replace the org and is never sent (a warning is shown); manage " +
+					"members through the org's membership. It is not read back, and an imported org has it null. Absent: " +
+					"the org is created without an owner.",
+				Attributes: map[string]schema.Attribute{
+					"email": schema.StringAttribute{
+						Required:    true,
+						Sensitive:   true,
+						Description: "Email address of the first owner.",
+						Validators:  []validator.String{ownerEmailValidator{}},
+					},
+				},
+			},
 		},
 	}
 }
@@ -90,7 +155,9 @@ func (r *orgResource) Configure(_ context.Context, req resource.ConfigureRequest
 	r.client = clientFromProviderData(req.ProviderData, operatorScoped, &resp.Diagnostics)
 }
 
-func (m orgModel) toSpec() (map[string]any, error) {
+// toSpec is the spec of an update: it never carries `owner`, which the
+// control plane refuses on update (400 ORG_OWNER_CREATE_ONLY).
+func (m orgResourceModel) toSpec() (map[string]any, error) {
 	spec := map[string]any{
 		"name":        m.Name.ValueString(),
 		"displayName": m.DisplayName.ValueString(),
@@ -108,6 +175,26 @@ func (m orgModel) toSpec() (map[string]any, error) {
 	return spec, nil
 }
 
+// toCreateSpec is toSpec plus the optional first owner, sent only at creation.
+func (m orgResourceModel) toCreateSpec() (map[string]any, error) {
+	spec, err := m.toSpec()
+	if err != nil {
+		return nil, err
+	}
+	if m.Owner != nil && !m.Owner.Email.IsNull() && !m.Owner.Email.IsUnknown() {
+		spec["owner"] = map[string]any{"email": m.Owner.Email.ValueString()}
+	}
+	return spec, nil
+}
+
+// applyReadback sets the spec fields; `owner` is not read back and keeps its value.
+func (m *orgResourceModel) applyReadback(spec map[string]any) {
+	m.Name = types.StringValue(specString(spec, "name"))
+	m.DisplayName = types.StringValue(specString(spec, "displayName"))
+	m.Domain = strOrNull(specString(spec, "domain"))
+	m.Metadata = specNormalized(spec, "metadata")
+}
+
 func (m *orgModel) applyReadback(spec map[string]any) {
 	m.Name = types.StringValue(specString(spec, "name"))
 	m.DisplayName = types.StringValue(specString(spec, "displayName"))
@@ -115,14 +202,35 @@ func (m *orgModel) applyReadback(spec map[string]any) {
 	m.Metadata = specNormalized(spec, "metadata")
 }
 
+// ownerOutcomeWarning explains an owner invitation whose mail was not sent. It
+// names the delivery outcome and reason, never the address.
+func ownerOutcomeWarning(owner *client.OrgOwnerOutcome) (string, string, bool) {
+	if owner == nil || owner.Outcome != "invited" {
+		return "", "", false
+	}
+	if owner.Delivery != nil && owner.Delivery.Outcome == "SENT" {
+		return "", "", false
+	}
+	delivery := "none reported"
+	if owner.Delivery != nil {
+		delivery = owner.Delivery.Outcome
+		if owner.Delivery.Reason != "" {
+			delivery += " (" + owner.Delivery.Reason + ")"
+		}
+	}
+	return "Owner invitation was not delivered",
+		"The owner was invited, but the invitation mail delivery outcome is " + delivery +
+			". The invitee needs the invitation re-delivered by an org administrator.", true
+}
+
 func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-	var plan orgModel
+	var plan orgResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
-	spec, err := plan.toSpec()
+	spec, err := plan.toCreateSpec()
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid metadata", err.Error())
 		return
@@ -133,6 +241,17 @@ func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, re
 		return
 	}
 	plan.ID = types.StringValue(handle.PhysicalID)
+	if summary, detail, warn := ownerOutcomeWarning(handle.Owner); warn {
+		resp.Diagnostics.AddWarning(summary, detail)
+	}
+	if plan.Owner != nil && handle.Owner == nil {
+		// An older control-plane or identity-api dropped the owner. The error is
+		// added without returning: state below records the created org (tainted by
+		// the error, as intended) and the address is never named.
+		resp.Diagnostics.AddAttributeError(path.Root("owner"), "Owner not applied",
+			"the server did not confirm the declared first owner; the org was created without it; "+
+				"the control-plane and identity-api must accept owner")
+	}
 
 	res, err := r.client.ReadInstallationOrg(ctx, handle.PhysicalID)
 	if err != nil {
@@ -144,7 +263,7 @@ func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, re
 }
 
 func (r *orgResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-	var state orgModel
+	var state orgResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
@@ -164,10 +283,16 @@ func (r *orgResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 }
 
 func (r *orgResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan orgModel
+	var plan, state orgResourceModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
+	}
+	if !sameOrgOwner(plan.Owner, state.Owner) {
+		resp.Diagnostics.AddWarning("Owner applies only at creation",
+			"owner applies only at creation; manage members through the org's membership. The change is not sent; "+
+				"the configured value is recorded so the plan converges.")
 	}
 
 	spec, err := plan.toSpec()
@@ -184,8 +309,16 @@ func (r *orgResource) Update(ctx context.Context, req resource.UpdateRequest, re
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+// sameOrgOwner reports whether two owner values name the same email (or are both absent).
+func sameOrgOwner(a, b *orgOwnerModel) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Email.Equal(b.Email)
+}
+
 func (r *orgResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-	var state orgModel
+	var state orgResourceModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return

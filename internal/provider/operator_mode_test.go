@@ -79,6 +79,7 @@ var (
 		"display_name": tftypes.NewValue(tftypes.String, "Acme"),
 		"domain":       tftypes.NewValue(tftypes.String, nil),
 		"metadata":     tftypes.NewValue(tftypes.String, nil),
+		"owner":        tftypes.NewValue(orgOwnerType, nil),
 	}
 )
 

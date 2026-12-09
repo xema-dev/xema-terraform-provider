@@ -103,6 +103,23 @@ type Handle struct {
 	// never again (a service principal's first client secret). Absent for
 	// kinds that have none. They are secrets: never log them.
 	OneTimeOutputs map[string]string `json:"oneTimeOutputs,omitempty"`
+	// Owner is the org create's answer for the requested first owner (org kind
+	// only); absent when no owner was requested.
+	Owner *OrgOwnerOutcome `json:"owner,omitempty"`
+}
+
+// OrgOwnerOutcome is how an org's requested first owner was applied: Outcome
+// is "member" (an existing account) or "invited" (a new address, invitation
+// sent). Delivery is the invitation mail's outcome, present when invited.
+type OrgOwnerOutcome struct {
+	Outcome  string            `json:"outcome"`
+	Delivery *OrgOwnerDelivery `json:"delivery,omitempty"`
+}
+
+// OrgOwnerDelivery is the outcome of the owner invitation mail ("SENT", ...).
+type OrgOwnerDelivery struct {
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // Resource is the read-back view of a managed resource.
