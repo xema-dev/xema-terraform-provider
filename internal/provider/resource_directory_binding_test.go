@@ -9,8 +9,11 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
@@ -275,5 +278,133 @@ func TestDirectoryBindingSchema(t *testing.T) {
 	}
 	if a := resp.Schema.Attributes["authority"]; !a.IsComputed() || a.IsOptional() {
 		t.Errorf("authority must be Computed and not Optional")
+	}
+}
+
+func directoryClaimConfig(kind types.String, sources ...map[string]types.String) types.Object {
+	elems := make([]attr.Value, 0, len(sources))
+	for _, s := range sources {
+		value := map[string]attr.Value{"id": types.StringNull(), "value": types.StringNull(), "org_role": types.StringNull()}
+		for k, v := range s {
+			value[k] = v
+		}
+		elems = append(elems, types.ObjectValueMust(directorySourceAttrTypes, value))
+	}
+	return types.ObjectValueMust(directoryMemberClaimAttrTypes, map[string]attr.Value{
+		"kind":    kind,
+		"sources": types.SetValueMust(types.ObjectType{AttrTypes: directorySourceAttrTypes}, elems),
+	})
+}
+
+func TestDirectoryBindingMemberClaimRefusals(t *testing.T) {
+	s := types.StringValue
+	null := types.StringNull()
+	unknown := types.StringUnknown()
+	cases := []struct {
+		name    string
+		claim   types.Object
+		refused string
+	}{
+		{"group with value", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "value": s("v")}), "g1"},
+		{"app role without value", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1")}), "r1"},
+		{"role on some sources", directoryClaimConfig(s("GROUP"),
+			map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2")}), "g2"},
+		{"repeated app role value", directoryClaimConfig(s("APP_ROLE"),
+			map[string]types.String{"id": s("r1"), "value": s("same")}, map[string]types.String{"id": s("r2"), "value": s("same")}), "r"},
+		{"unknown kind is skipped", directoryClaimConfig(unknown, map[string]types.String{"id": s("g1"), "value": s("v")}), ""},
+		{"unknown value is skipped", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1"), "value": unknown}, map[string]types.String{"id": s("r2")}), ""},
+		{"unknown role is skipped", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": unknown}, map[string]types.String{"id": s("g2"), "org_role": null}), ""},
+		{"valid group", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2"), "org_role": s("org_member")}), ""},
+		{"valid app role", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1"), "value": s("Admin")}), ""},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var resp validator.ObjectResponse
+			memberClaimSourcesValidator{}.ValidateObject(context.Background(),
+				validator.ObjectRequest{Path: path.Root("member_claim"), ConfigValue: c.claim}, &resp)
+			if c.refused == "" {
+				if resp.Diagnostics.HasError() {
+					t.Fatalf("must pass: %v", resp.Diagnostics)
+				}
+				return
+			}
+			if !resp.Diagnostics.HasError() {
+				t.Fatalf("must be refused")
+			}
+			if !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), c.refused) {
+				t.Errorf("diagnostic must name source %q: %v", c.refused, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestDirectoryBindingEmptyStringsAreRefused(t *testing.T) {
+	var resp validator.StringResponse
+	stringNonEmptyValidator{}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue("")}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Error("an empty value must be refused")
+	}
+	resp = validator.StringResponse{}
+	stringNonEmptyValidator{}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue("x")}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Error("a non-empty value must pass")
+	}
+	resp = validator.StringResponse{}
+	stringOneOfValidator{allowed: directoryOrgRoles}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue("")}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Error("an empty org_role must be refused")
+	}
+}
+
+// An APP_ROLE source sends its value and reads it back unchanged: no diff.
+func TestDirectoryBindingAppRoleRoundTrip(t *testing.T) {
+	fake := fakeDirectoryBindingControlPlane(t)
+	ctx := context.Background()
+	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
+	var sr resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &sr)
+	obj, planRaw := directoryBindingPlan(t, sr.Schema, "")
+
+	claimType := obj.AttributeTypes["member_claim"].(tftypes.Object)
+	sourcesType := claimType.AttributeTypes["sources"].(tftypes.Set)
+	str := func(v string) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	source := tftypes.NewValue(sourcesType.ElementType, map[string]tftypes.Value{
+		"id": str("role-1"), "value": str("Admin"), "org_role": tftypes.NewValue(tftypes.String, nil),
+	})
+	var planVals map[string]tftypes.Value
+	if err := planRaw.As(&planVals); err != nil {
+		t.Fatal(err)
+	}
+	planVals["member_claim"] = tftypes.NewValue(claimType, map[string]tftypes.Value{
+		"kind":    str("APP_ROLE"),
+		"sources": tftypes.NewValue(sourcesType, []tftypes.Value{source}),
+	})
+	planRaw = tftypes.NewValue(obj, planVals)
+
+	createResp := resource.CreateResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}}, &createResp)
+	if createResp.Diagnostics.HasError() {
+		t.Fatalf("create: %v", createResp.Diagnostics)
+	}
+	claim, _ := fake.sent["memberClaim"].(map[string]any)
+	sent, _ := claim["sources"].([]any)
+	if len(sent) != 1 || sent[0].(map[string]any)["value"] != "Admin" {
+		t.Fatalf("the APP_ROLE value must be sent: %#v", claim)
+	}
+
+	readResp := resource.ReadResponse{State: createResp.State}
+	r.Read(ctx, resource.ReadRequest{State: createResp.State}, &readResp)
+	if readResp.Diagnostics.HasError() {
+		t.Fatalf("read: %v", readResp.Diagnostics)
+	}
+	var planned, got directoryBindingModel
+	if diags := (tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}).Get(ctx, &planned); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
+	if diags := readResp.State.Get(ctx, &got); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	if !got.MemberClaim.Equal(planned.MemberClaim) {
+		t.Errorf("member_claim drifted after read-back:\nplanned %v\nread    %v", planned.MemberClaim, got.MemberClaim)
 	}
 }
