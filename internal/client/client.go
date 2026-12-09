@@ -112,11 +112,14 @@ type Handle struct {
 // is "member" (an existing account) or "invited" (a new address, invitation
 // sent). Delivery is the invitation mail's outcome, present when invited.
 type OrgOwnerOutcome struct {
-	Outcome  string `json:"outcome"`
-	Delivery *struct {
-		Outcome string `json:"outcome"`
-		Reason  string `json:"reason,omitempty"`
-	} `json:"delivery,omitempty"`
+	Outcome  string             `json:"outcome"`
+	Delivery *OrgOwnerDelivery `json:"delivery,omitempty"`
+}
+
+// OrgOwnerDelivery is the outcome of the owner invitation mail ("SENT", ...).
+type OrgOwnerDelivery struct {
+	Outcome string `json:"outcome"`
+	Reason  string `json:"reason,omitempty"`
 }
 
 // Resource is the read-back view of a managed resource.

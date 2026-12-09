@@ -89,7 +89,8 @@ func newOwnerOrgResource(t *testing.T, url string) (resource.Resource, resource.
 	return r, sch
 }
 
-func createOrg(t *testing.T, f *ownerFixture, email string) diag.Diagnostics {
+// createOrg runs Create and returns its diagnostics and the owner email left in state.
+func createOrg(t *testing.T, f *ownerFixture, email string) (diag.Diagnostics, string) {
 	t.Helper()
 	r, sch := newOwnerOrgResource(t, f.serve(t).URL)
 	ctx := context.Background()
@@ -97,21 +98,16 @@ func createOrg(t *testing.T, f *ownerFixture, email string) diag.Diagnostics {
 	plan := tfsdk.Plan{Schema: sch.Schema, Raw: tftypes.NewValue(typ, orgValues(tftypes.NewValue(tftypes.String, tftypes.UnknownValue), ownerValue(email)))}
 	resp := &resource.CreateResponse{State: tfsdk.State{Schema: sch.Schema, Raw: tftypes.NewValue(typ, nil)}}
 	r.Create(ctx, resource.CreateRequest{Plan: plan}, resp)
-	if !resp.Diagnostics.HasError() {
-		var got string
-		resp.State.GetAttribute(ctx, pathOf("owner").AtName("email"), &got)
-		if got != email {
-			t.Errorf("state owner email = %q, want the planned one", got)
-		}
-	}
-	return resp.Diagnostics
+	var got string
+	resp.State.GetAttribute(ctx, pathOf("owner").AtName("email"), &got)
+	return resp.Diagnostics, got
 }
 
 func TestOrgCreateSendsOwner(t *testing.T) {
 	f := &ownerFixture{answer: &client.OrgOwnerOutcome{Outcome: "member"}}
-	diags := createOrg(t, f, ownerTestEmail)
-	if diags.HasError() || len(diags.Warnings()) != 0 {
-		t.Fatalf("member outcome must be clean: %v", diags)
+	diags, got := createOrg(t, f, ownerTestEmail)
+	if diags.HasError() || len(diags.Warnings()) != 0 || got != ownerTestEmail {
+		t.Fatalf("member outcome must be clean and keep the owner: %v", diags)
 	}
 	spec, _ := f.createBody["spec"].(map[string]any)
 	owner, _ := spec["owner"].(map[string]any)
@@ -122,7 +118,7 @@ func TestOrgCreateSendsOwner(t *testing.T) {
 
 func TestOrgCreateWithoutOwnerSendsNoOwnerKey(t *testing.T) {
 	f := &ownerFixture{}
-	if diags := createOrg(t, f, ""); diags.HasError() {
+	if diags, _ := createOrg(t, f, ""); diags.HasError() {
 		t.Fatalf("create: %v", diags)
 	}
 	spec, _ := f.createBody["spec"].(map[string]any)
@@ -133,15 +129,12 @@ func TestOrgCreateWithoutOwnerSendsNoOwnerKey(t *testing.T) {
 
 func TestOrgCreateWarnsWhenInvitationNotDelivered(t *testing.T) {
 	cases := map[string]*client.OrgOwnerOutcome{
-		"not sent": {Outcome: "invited", Delivery: &struct {
-			Outcome string `json:"outcome"`
-			Reason  string `json:"reason,omitempty"`
-		}{Outcome: "NOT_SENT", Reason: "mail_disabled"}},
+		"not sent": {Outcome: "invited", Delivery: &client.OrgOwnerDelivery{Outcome: "NOT_SENT", Reason: "mail_disabled"}},
 		"no delivery": {Outcome: "invited"},
 	}
 	for name, answer := range cases {
 		t.Run(name, func(t *testing.T) {
-			diags := createOrg(t, &ownerFixture{answer: answer}, ownerTestEmail)
+			diags, _ := createOrg(t, &ownerFixture{answer: answer}, ownerTestEmail)
 			if diags.HasError() || len(diags.Warnings()) != 1 {
 				t.Fatalf("want exactly one warning: %v", diags)
 			}
@@ -157,12 +150,23 @@ func TestOrgCreateWarnsWhenInvitationNotDelivered(t *testing.T) {
 	}
 }
 
+func TestOrgCreateWarnsWhenServerDoesNotConfirmOwner(t *testing.T) {
+	diags, got := createOrg(t, &ownerFixture{}, ownerTestEmail)
+	if diags.HasError() || len(diags.Warnings()) != 1 {
+		t.Fatalf("want exactly one warning and no error: %v", diags)
+	}
+	w := diags.Warnings()[0]
+	if !strings.Contains(w.Detail(), "did not confirm the declared owner") || strings.Contains(w.Summary()+w.Detail(), ownerTestEmail) {
+		t.Errorf("warning must say the owner was not confirmed and never name the email: %q", w.Detail())
+	}
+	if got != "" {
+		t.Errorf("state owner must be null, got %q", got)
+	}
+}
+
 func TestOrgCreateInvitedAndSentIsClean(t *testing.T) {
-	answer := &client.OrgOwnerOutcome{Outcome: "invited", Delivery: &struct {
-		Outcome string `json:"outcome"`
-		Reason  string `json:"reason,omitempty"`
-	}{Outcome: "SENT"}}
-	if diags := createOrg(t, &ownerFixture{answer: answer}, ownerTestEmail); diags.HasError() || len(diags.Warnings()) != 0 {
+	answer := &client.OrgOwnerOutcome{Outcome: "invited", Delivery: &client.OrgOwnerDelivery{Outcome: "SENT"}}
+	if diags, _ := createOrg(t, &ownerFixture{answer: answer}, ownerTestEmail); diags.HasError() || len(diags.Warnings()) != 0 {
 		t.Fatalf("a sent invitation must be clean: %v", diags)
 	}
 }

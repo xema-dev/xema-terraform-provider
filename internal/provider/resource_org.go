@@ -141,6 +141,7 @@ func (r *orgResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *
 				Attributes: map[string]schema.Attribute{
 					"email": schema.StringAttribute{
 						Required:    true,
+						Sensitive:   true,
 						Description: "Email address of the first owner.",
 						Validators:  []validator.String{ownerEmailValidator{}},
 					},
@@ -242,6 +243,15 @@ func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, re
 	plan.ID = types.StringValue(handle.PhysicalID)
 	if summary, detail, warn := ownerOutcomeWarning(handle.Owner); warn {
 		resp.Diagnostics.AddWarning(summary, detail)
+	}
+	if plan.Owner != nil && handle.Owner == nil {
+		// An older control-plane or identity-api dropped the owner. The org exists, so
+		// this is a warning, not an error; the owner is recorded as absent so every
+		// later plan keeps showing the difference.
+		resp.Diagnostics.AddWarning("Owner was not confirmed",
+			"the org was created but the server did not confirm the declared owner; it was not applied "+
+				"(the control-plane and identity-api must accept `owner`); no member was added")
+		plan.Owner = nil
 	}
 
 	res, err := r.client.ReadInstallationOrg(ctx, handle.PhysicalID)
