@@ -317,3 +317,18 @@ func TestAPIErrorNamesTheService(t *testing.T) {
 		t.Errorf("service: %q", got)
 	}
 }
+
+func TestHandleUnmarshalsOrgOwnerOutcome(t *testing.T) {
+	var h Handle
+	raw := `{"kind":"org","physicalId":"o-1","managedKey":"acme","owner":{"outcome":"invited","delivery":{"outcome":"NOT_SENT","reason":"mail_disabled"}}}`
+	if err := json.Unmarshal([]byte(raw), &h); err != nil {
+		t.Fatal(err)
+	}
+	if h.Owner == nil || h.Owner.Outcome != "invited" || h.Owner.Delivery == nil || h.Owner.Delivery.Outcome != "NOT_SENT" || h.Owner.Delivery.Reason != "mail_disabled" {
+		t.Fatalf("owner = %+v", h.Owner)
+	}
+	var bare Handle
+	if err := json.Unmarshal([]byte(`{"kind":"org","physicalId":"o-1"}`), &bare); err != nil || bare.Owner != nil {
+		t.Fatalf("absent owner must stay nil: %v %+v", err, bare.Owner)
+	}
+}
