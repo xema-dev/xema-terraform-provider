@@ -29,13 +29,14 @@ var (
 	directoryMemberClaimKinds = []string{"GROUP", "APP_ROLE"}
 	directoryOrgRoles         = []string{"org_owner", "org_admin", "org_member"}
 
-	directoryMemberClaimAttrTypes = map[string]attr.Type{
-		"kind":   types.StringType,
-		"values": types.ListType{ElemType: types.StringType},
-	}
-	directoryRoleMapAttrTypes = map[string]attr.Type{
+	directorySourceAttrTypes = map[string]attr.Type{
+		"id":       types.StringType,
 		"value":    types.StringType,
 		"org_role": types.StringType,
+	}
+	directoryMemberClaimAttrTypes = map[string]attr.Type{
+		"kind":    types.StringType,
+		"sources": types.SetType{ElemType: types.ObjectType{AttrTypes: directorySourceAttrTypes}},
 	}
 )
 
@@ -61,7 +62,6 @@ type directoryBindingModel struct {
 	ProviderRef         types.String `tfsdk:"provider_ref"`
 	ApplicationClientID types.String `tfsdk:"application_client_id"`
 	MemberClaim         types.Object `tfsdk:"member_claim"`
-	RoleMap             types.List   `tfsdk:"role_map"`
 	SCIMCredentialID    types.String `tfsdk:"scim_credential_id"`
 	Authority           types.String `tfsdk:"authority"`
 }
@@ -93,23 +93,23 @@ func (v stringOneOfValidator) ValidateString(_ context.Context, req validator.St
 		fmt.Sprintf("Value must be one of %s; got %q.", strings.Join(v.allowed, ", "), got))
 }
 
-// listMinOneValidator refuses an empty list at plan time.
-type listMinOneValidator struct{}
+// setMinOneValidator refuses an empty set at plan time.
+type setMinOneValidator struct{}
 
-func (listMinOneValidator) Description(context.Context) string {
-	return "list must have at least 1 element"
+func (setMinOneValidator) Description(context.Context) string {
+	return "set must have at least 1 element"
 }
 
-func (v listMinOneValidator) MarkdownDescription(ctx context.Context) string {
+func (v setMinOneValidator) MarkdownDescription(ctx context.Context) string {
 	return v.Description(ctx)
 }
 
-func (listMinOneValidator) ValidateList(_ context.Context, req validator.ListRequest, resp *validator.ListResponse) {
+func (setMinOneValidator) ValidateSet(_ context.Context, req validator.SetRequest, resp *validator.SetResponse) {
 	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
 		return
 	}
 	if len(req.ConfigValue.Elements()) == 0 {
-		resp.Diagnostics.AddAttributeError(req.Path, "Empty list", "The list must have at least 1 element.")
+		resp.Diagnostics.AddAttributeError(req.Path, "Empty set", "The set must have at least 1 element.")
 	}
 }
 
@@ -120,7 +120,7 @@ func (r *directoryBindingResource) Metadata(_ context.Context, req resource.Meta
 func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "The organization's directory binding: ties the org to an external identity directory " +
-			"(for example Microsoft Entra) and maps directory claims to org roles. One per organization; " +
+			"(for example Microsoft Entra) and maps directory claim sources to org roles. One per organization; " +
 			"every change is an in-place update (the write replaces the binding). Destroying it removes " +
 			"the binding and leaves existing memberships untouched. Managed through identity-api via the " +
 			"control plane. Import with the organization id.",
@@ -149,29 +149,27 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 						Description: "`GROUP` or `APP_ROLE`.",
 						Validators:  []validator.String{stringOneOfValidator{allowed: directoryMemberClaimKinds}},
 					},
-					"values": schema.ListAttribute{
-						Required:    true,
-						ElementType: types.StringType,
-						Description: "Claim values that grant membership (at least one).",
-						Validators:  []validator.List{listMinOneValidator{}},
-					},
-				},
-			},
-			"role_map": schema.ListNestedAttribute{
-				Optional: true,
-				Computed: true,
-				Description: "Maps a member claim value to an org role. The server requires one entry per " +
-					"member claim value; absent and empty are the same.",
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"value": schema.StringAttribute{
-							Required:    true,
-							Description: "A member claim value.",
-						},
-						"org_role": schema.StringAttribute{
-							Required:    true,
-							Description: "`org_owner`, `org_admin` or `org_member`.",
-							Validators:  []validator.String{stringOneOfValidator{allowed: directoryOrgRoles}},
+					"sources": schema.SetNestedAttribute{
+						Required: true,
+						Description: "The claim values that grant membership, one source each (at least one). " +
+							"A set: identity-api answers the sources sorted by id, so order never drifts.",
+						Validators: []validator.Set{setMinOneValidator{}},
+						NestedObject: schema.NestedAttributeObject{
+							Attributes: map[string]schema.Attribute{
+								"id": schema.StringAttribute{
+									Required:    true,
+									Description: "The source id. For a `GROUP` claim: the group's object id.",
+								},
+								"value": schema.StringAttribute{
+									Optional:    true,
+									Description: "The claim value, for an `APP_ROLE` claim. Absent for a `GROUP` claim, whose value is the id.",
+								},
+								"org_role": schema.StringAttribute{
+									Optional:    true,
+									Description: "`org_owner`, `org_admin` or `org_member`: the role this source grants. Absent grants none.",
+									Validators:  []validator.String{stringOneOfValidator{allowed: directoryOrgRoles}},
+								},
+							},
 						},
 					},
 				},
@@ -204,34 +202,27 @@ func (m directoryBindingModel) toSpec() map[string]any {
 	if k, ok := attrs["kind"].(types.String); ok {
 		claim["kind"] = k.ValueString()
 	}
-	if l, ok := attrs["values"].(types.List); ok {
-		vals := stringListToSpec(l)
-		if vals == nil {
-			vals = []any{}
-		}
-		claim["values"] = vals
-	}
-	spec["memberClaim"] = claim
-
-	// An unset (null or unknown) role_map is omitted: the server answers its own
-	// empty list, which reads back as null.
-	if !m.RoleMap.IsNull() && !m.RoleMap.IsUnknown() {
-		entries := make([]any, 0, len(m.RoleMap.Elements()))
-		for _, e := range m.RoleMap.Elements() {
+	if set, ok := attrs["sources"].(types.Set); ok {
+		sources := make([]any, 0, len(set.Elements()))
+		for _, e := range set.Elements() {
 			obj, ok := e.(types.Object)
 			if !ok {
 				continue
 			}
 			a := obj.Attributes()
-			value, _ := a["value"].(types.String)
-			role, _ := a["org_role"].(types.String)
-			entries = append(entries, map[string]any{
-				"value":   value.ValueString(),
-				"orgRole": role.ValueString(),
-			})
+			id, _ := a["id"].(types.String)
+			source := map[string]any{"id": id.ValueString()}
+			if value, _ := a["value"].(types.String); optString(value) != "" {
+				source["value"] = value.ValueString()
+			}
+			if role, _ := a["org_role"].(types.String); optString(role) != "" {
+				source["orgRole"] = role.ValueString()
+			}
+			sources = append(sources, source)
 		}
-		spec["roleMap"] = entries
+		claim["sources"] = sources
 	}
+	spec["memberClaim"] = claim
 
 	if id := optString(m.SCIMCredentialID); id != "" {
 		spec["scimCredentialId"] = id
@@ -245,37 +236,20 @@ func (m *directoryBindingModel) applyReadback(res *client.Resource) {
 	m.ApplicationClientID = types.StringValue(specString(spec, "applicationClientId"))
 
 	claim, _ := spec["memberClaim"].(map[string]any)
-	values := []attr.Value{}
-	for _, v := range stringList(claim, "values") {
-		values = append(values, types.StringValue(v))
+	raw, _ := claim["sources"].([]any)
+	sources := make([]attr.Value, 0, len(raw))
+	for _, e := range raw {
+		entry, _ := e.(map[string]any)
+		sources = append(sources, types.ObjectValueMust(directorySourceAttrTypes, map[string]attr.Value{
+			"id":       types.StringValue(specString(entry, "id")),
+			"value":    strOrNull(specString(entry, "value")),
+			"org_role": strOrNull(specString(entry, "orgRole")),
+		}))
 	}
 	m.MemberClaim = types.ObjectValueMust(directoryMemberClaimAttrTypes, map[string]attr.Value{
-		"kind":   types.StringValue(specString(claim, "kind")),
-		"values": types.ListValueMust(types.StringType, values),
+		"kind":    types.StringValue(specString(claim, "kind")),
+		"sources": types.SetValueMust(types.ObjectType{AttrTypes: directorySourceAttrTypes}, sources),
 	})
-
-	// The server answers an empty list when no role map was written. Absent and
-	// empty are the same: it reads back as null, unless the declaration (the
-	// prior value) was an explicit empty list.
-	roleType := types.ObjectType{AttrTypes: directoryRoleMapAttrTypes}
-	raw, _ := spec["roleMap"].([]any)
-	if len(raw) == 0 {
-		if !m.RoleMap.IsNull() && !m.RoleMap.IsUnknown() && len(m.RoleMap.Elements()) == 0 {
-			m.RoleMap = types.ListValueMust(roleType, []attr.Value{})
-		} else {
-			m.RoleMap = types.ListNull(roleType)
-		}
-	} else {
-		elems := make([]attr.Value, 0, len(raw))
-		for _, e := range raw {
-			entry, _ := e.(map[string]any)
-			elems = append(elems, types.ObjectValueMust(directoryRoleMapAttrTypes, map[string]attr.Value{
-				"value":    types.StringValue(specString(entry, "value")),
-				"org_role": types.StringValue(specString(entry, "orgRole")),
-			}))
-		}
-		m.RoleMap = types.ListValueMust(roleType, elems)
-	}
 
 	m.SCIMCredentialID = strOrNull(specString(spec, "scimCredentialId"))
 	// The authority is derived by the server and reported in status, never in spec (XEMA-7929).

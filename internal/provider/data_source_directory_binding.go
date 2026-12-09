@@ -8,7 +8,6 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
 )
@@ -55,25 +54,24 @@ func (d *directoryBindingDataSource) Schema(_ context.Context, _ datasource.Sche
 						Computed:    true,
 						Description: "`GROUP` or `APP_ROLE`.",
 					},
-					"values": schema.ListAttribute{
+					"sources": schema.SetNestedAttribute{
 						Computed:    true,
-						ElementType: types.StringType,
-						Description: "Claim values that grant membership.",
-					},
-				},
-			},
-			"role_map": schema.ListNestedAttribute{
-				Computed:    true,
-				Description: "Maps a member claim value to an org role.",
-				NestedObject: schema.NestedAttributeObject{
-					Attributes: map[string]schema.Attribute{
-						"value": schema.StringAttribute{
-							Computed:    true,
-							Description: "A member claim value.",
-						},
-						"org_role": schema.StringAttribute{
-							Computed:    true,
-							Description: "`org_owner`, `org_admin` or `org_member`.",
+						Description: "The claim values that grant membership, one source each.",
+						NestedObject: schema.NestedAttributeObject{
+							Attributes: map[string]schema.Attribute{
+								"id": schema.StringAttribute{
+									Computed:    true,
+									Description: "The source id. For a `GROUP` claim: the group's object id.",
+								},
+								"value": schema.StringAttribute{
+									Computed:    true,
+									Description: "The claim value, for an `APP_ROLE` claim; null for a `GROUP` claim.",
+								},
+								"org_role": schema.StringAttribute{
+									Computed:    true,
+									Description: "`org_owner`, `org_admin` or `org_member`; null when the source grants no role.",
+								},
+							},
 						},
 					},
 				},

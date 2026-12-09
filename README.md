@@ -215,9 +215,11 @@ or key-order differences never show as drift.
 > org, set by `model_id`, and destroying it unsets the default.
 > **`xema_directory_binding`** is the organization's one external-directory binding
 > (id is the org id; import with it): `provider_ref`, `application_client_id`, a
-> `member_claim` (`GROUP` or `APP_ROLE`, with at least one value) and an optional
-> `role_map` of claim value to org role (`org_owner`, `org_admin`, `org_member`).
-> Any change updates it in place; an empty `role_map` reads as unset, and
+> `member_claim` (`kind` `GROUP` or `APP_ROLE`, and a set of `sources`, at least
+> one: each `{ id, value?, org_role? }`, `org_role` being `org_owner`, `org_admin`
+> or `org_member`; `value` is for `APP_ROLE` only). `sources` is a set, so the order
+> written never drifts against the server's id-sorted answer.
+> Any change updates it in place, and
 > destroying it removes the binding but leaves memberships untouched.
 > **`xema_public_exposure`** (and `data.xema_public_exposure`, which takes no `id`) is the installation's one public-exposure setting
 > (id `installation`; import with that id): the hosts and path prefixes that
