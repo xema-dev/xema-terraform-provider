@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"sort"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -27,8 +28,8 @@ type directoryBindingServer struct {
 }
 
 // fakeDirectoryBindingControlPlane stores the spec it is sent and reads it back
-// the way identity-api does: an absent roleMap comes back as an empty list, and
-// `authority` is reported by the server in status, never in spec.
+// the way identity-api does: the sources come back sorted by id, and `authority`
+// is reported by the server in status, never in spec.
 func fakeDirectoryBindingControlPlane(t *testing.T) *directoryBindingServer {
 	t.Helper()
 	const base = "/control-plane/resources/directory-binding"
@@ -38,9 +39,13 @@ func fakeDirectoryBindingControlPlane(t *testing.T) *directoryBindingServer {
 		for k, v := range fake.sent {
 			out[k] = v
 		}
-		if _, ok := out["roleMap"]; !ok {
-			out["roleMap"] = []any{}
-		}
+		claim, _ := fake.sent["memberClaim"].(map[string]any)
+		sources, _ := claim["sources"].([]any)
+		sorted := append([]any{}, sources...)
+		sort.Slice(sorted, func(i, j int) bool {
+			return sorted[i].(map[string]any)["id"].(string) < sorted[j].(map[string]any)["id"].(string)
+		})
+		out["memberClaim"] = map[string]any{"kind": claim["kind"], "sources": sorted}
 		return out
 	}
 	fake.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -71,38 +76,41 @@ func fakeDirectoryBindingControlPlane(t *testing.T) *directoryBindingServer {
 	return fake
 }
 
-func directoryBindingPlan(t *testing.T, sch schema.Schema, id string, withRoleMap bool) (tftypes.Object, tftypes.Value) {
+// directorySourceIDsInConfigOrder is deliberately not sorted by id: the server reads the sources back sorted.
+var directorySourceIDsInConfigOrder = []string{"grp-b", "grp-c", "grp-a"}
+
+func directoryBindingPlan(t *testing.T, sch schema.Schema, id string) (tftypes.Object, tftypes.Value) {
 	t.Helper()
 	obj := sch.Type().TerraformType(context.Background()).(tftypes.Object)
 	str := func(v string) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	null := tftypes.NewValue(tftypes.String, nil)
 	unknown := func(t tftypes.Type) tftypes.Value { return tftypes.NewValue(t, tftypes.UnknownValue) }
 
 	claimType := obj.AttributeTypes["member_claim"].(tftypes.Object)
-	roleType := obj.AttributeTypes["role_map"].(tftypes.List)
+	sourcesType := claimType.AttributeTypes["sources"].(tftypes.Set)
 
 	idVal := unknown(tftypes.String)
 	if id != "" {
 		idVal = str(id)
 	}
-	roleMap := unknown(roleType)
-	if withRoleMap {
-		roleMap = tftypes.NewValue(roleType, []tftypes.Value{
-			tftypes.NewValue(roleType.ElementType, map[string]tftypes.Value{
-				"value": str("grp-1"), "org_role": str("org_admin"),
-			}),
-		})
+	sources := []tftypes.Value{}
+	for _, sid := range directorySourceIDsInConfigOrder {
+		role := null
+		if sid == "grp-a" {
+			role = str("org_admin")
+		}
+		sources = append(sources, tftypes.NewValue(sourcesType.ElementType, map[string]tftypes.Value{
+			"id": str(sid), "value": null, "org_role": role,
+		}))
 	}
 	return obj, tftypes.NewValue(obj, map[string]tftypes.Value{
 		"id":                    idVal,
 		"provider_ref":          str("entra:tenant-1"),
 		"application_client_id": str("app-1"),
 		"member_claim": tftypes.NewValue(claimType, map[string]tftypes.Value{
-			"kind": str("GROUP"),
-			"values": tftypes.NewValue(claimType.AttributeTypes["values"], []tftypes.Value{
-				str("grp-1"),
-			}),
+			"kind":    str("GROUP"),
+			"sources": tftypes.NewValue(sourcesType, sources),
 		}),
-		"role_map":           roleMap,
 		"scim_credential_id": unknown(tftypes.String),
 		"authority":          unknown(tftypes.String),
 	})
@@ -114,7 +122,7 @@ func TestDirectoryBindingSpecIsCamelCase(t *testing.T) {
 	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
 	var sr resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &sr)
-	obj, planRaw := directoryBindingPlan(t, sr.Schema, "", true)
+	obj, planRaw := directoryBindingPlan(t, sr.Schema, "")
 
 	resp := resource.CreateResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
 	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}}, &resp)
@@ -126,12 +134,31 @@ func TestDirectoryBindingSpecIsCamelCase(t *testing.T) {
 		t.Errorf("unexpected scalar spec: %#v", fake.sent)
 	}
 	claim, _ := fake.sent["memberClaim"].(map[string]any)
-	if claim["kind"] != "GROUP" || len(claim["values"].([]any)) != 1 {
-		t.Errorf("unexpected memberClaim: %#v", claim)
+	sources, _ := claim["sources"].([]any)
+	if claim["kind"] != "GROUP" || len(sources) != 3 {
+		t.Fatalf("unexpected memberClaim: %#v", claim)
 	}
-	roles, _ := fake.sent["roleMap"].([]any)
-	if len(roles) != 1 || roles[0].(map[string]any)["orgRole"] != "org_admin" {
-		t.Errorf("unexpected roleMap: %#v", fake.sent["roleMap"])
+	if _, ok := claim["values"]; ok {
+		t.Errorf("the old values wire must not be sent: %#v", claim)
+	}
+	if _, ok := fake.sent["roleMap"]; ok {
+		t.Errorf("the old roleMap wire must not be sent: %#v", fake.sent)
+	}
+	byID := map[string]map[string]any{}
+	for _, e := range sources {
+		src := e.(map[string]any)
+		byID[src["id"].(string)] = src
+	}
+	if byID["grp-a"]["orgRole"] != "org_admin" {
+		t.Errorf("grp-a must carry its orgRole: %#v", byID["grp-a"])
+	}
+	for _, id := range []string{"grp-b", "grp-c"} {
+		if _, ok := byID[id]["orgRole"]; ok {
+			t.Errorf("an unset org_role must be omitted: %#v", byID[id])
+		}
+		if _, ok := byID[id]["value"]; ok {
+			t.Errorf("an unset value must be omitted: %#v", byID[id])
+		}
 	}
 	if _, ok := fake.sent["scimCredentialId"]; ok {
 		t.Errorf("an unset scim_credential_id must be omitted: %#v", fake.sent)
@@ -146,21 +173,20 @@ func TestDirectoryBindingSpecIsCamelCase(t *testing.T) {
 	}
 }
 
-func TestDirectoryBindingEmptyRoleMapReadsAsNull(t *testing.T) {
+// Sources declared out of sorted order read back sorted by the server and must
+// leave the state equal to the plan: a set has no order, so there is no diff.
+func TestDirectoryBindingUnsortedSourcesReadBackWithoutDiff(t *testing.T) {
 	fake := fakeDirectoryBindingControlPlane(t)
 	ctx := context.Background()
 	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
 	var sr resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &sr)
-	obj, planRaw := directoryBindingPlan(t, sr.Schema, "", false)
+	obj, planRaw := directoryBindingPlan(t, sr.Schema, "")
 
 	createResp := resource.CreateResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
 	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}}, &createResp)
 	if createResp.Diagnostics.HasError() {
 		t.Fatalf("create: %v", createResp.Diagnostics)
-	}
-	if _, ok := fake.sent["roleMap"]; ok {
-		t.Errorf("an unset role_map must be omitted: %#v", fake.sent)
 	}
 
 	readResp := resource.ReadResponse{State: createResp.State}
@@ -168,12 +194,16 @@ func TestDirectoryBindingEmptyRoleMapReadsAsNull(t *testing.T) {
 	if readResp.Diagnostics.HasError() {
 		t.Fatalf("read: %v", readResp.Diagnostics)
 	}
-	var got directoryBindingModel
+
+	var planned, got directoryBindingModel
+	if diags := (tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}).Get(ctx, &planned); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
 	if diags := readResp.State.Get(ctx, &got); diags.HasError() {
 		t.Fatalf("state: %v", diags)
 	}
-	if !got.RoleMap.IsNull() {
-		t.Errorf("the server's empty role map must read as null, got %v", got.RoleMap)
+	if !got.MemberClaim.Equal(planned.MemberClaim) {
+		t.Errorf("member_claim drifted after read-back:\nplanned %v\nread    %v", planned.MemberClaim, got.MemberClaim)
 	}
 }
 
@@ -183,7 +213,7 @@ func TestDirectoryBindingDeleteHitsDelete(t *testing.T) {
 	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
 	var sr resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &sr)
-	obj, planRaw := directoryBindingPlan(t, sr.Schema, "", true)
+	obj, planRaw := directoryBindingPlan(t, sr.Schema, "")
 
 	createResp := resource.CreateResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
 	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}}, &createResp)
@@ -224,6 +254,21 @@ func TestDirectoryBindingSchema(t *testing.T) {
 		if !resp.Schema.Attributes[name].IsRequired() {
 			t.Errorf("%s is required", name)
 		}
+	}
+	claim, ok := resp.Schema.Attributes["member_claim"].(schema.SingleNestedAttribute)
+	if !ok {
+		t.Fatalf("member_claim must be a single nested attribute")
+	}
+	if _, ok := claim.Attributes["sources"].(schema.SetNestedAttribute); !ok {
+		t.Errorf("member_claim.sources must be a set: the server answers it sorted by id")
+	}
+	for _, gone := range []string{"values"} {
+		if _, ok := claim.Attributes[gone]; ok {
+			t.Errorf("member_claim.%s is gone", gone)
+		}
+	}
+	if _, ok := resp.Schema.Attributes["role_map"]; ok {
+		t.Errorf("role_map is gone")
 	}
 	if id := resp.Schema.Attributes["id"]; !id.IsComputed() || id.IsOptional() {
 		t.Errorf("id must be Computed and not Optional")
