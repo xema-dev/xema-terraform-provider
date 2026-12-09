@@ -143,6 +143,7 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 			"member_claim": schema.SingleNestedAttribute{
 				Required:    true,
 				Description: "The directory claim that marks an organization member.",
+				Validators:  []validator.Object{memberClaimSourcesValidator{}},
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:    true,
@@ -163,6 +164,7 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 								"value": schema.StringAttribute{
 									Optional:    true,
 									Description: "The claim value, for an `APP_ROLE` claim. Absent for a `GROUP` claim, whose value is the id.",
+									Validators:  []validator.String{stringNonEmptyValidator{}},
 								},
 								"org_role": schema.StringAttribute{
 									Optional:    true,
