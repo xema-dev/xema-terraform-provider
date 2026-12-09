@@ -159,8 +159,11 @@ func TestOrgCreateWarnsWhenServerDoesNotConfirmOwner(t *testing.T) {
 	if !strings.Contains(w.Detail(), "did not confirm the declared owner") || strings.Contains(w.Summary()+w.Detail(), ownerTestEmail) {
 		t.Errorf("warning must say the owner was not confirmed and never name the email: %q", w.Detail())
 	}
-	if got != "" {
-		t.Errorf("state owner must be null, got %q", got)
+	// The planned owner stays in state (null would be an inconsistent result after
+	// apply). The private-state flag that repeats the warning on Read is set only
+	// inside the framework, whose private state tests cannot build.
+	if got != ownerTestEmail {
+		t.Errorf("state owner must equal the plan, got %q", got)
 	}
 }
 

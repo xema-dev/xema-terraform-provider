@@ -24,6 +24,10 @@ import (
 // orgKind is the XemaResourceKind wire value for organizations.
 const orgKind = "org"
 
+// ownerUnconfirmedKey is the private-state key set when a create's answer did
+// not confirm the declared owner; Read repeats the warning while it is set.
+const ownerUnconfirmedKey = "owner_unconfirmed"
+
 var (
 	_ resource.Resource                = (*orgResource)(nil)
 	_ resource.ResourceWithConfigure   = (*orgResource)(nil)
@@ -246,12 +250,15 @@ func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, re
 	}
 	if plan.Owner != nil && handle.Owner == nil {
 		// An older control-plane or identity-api dropped the owner. The org exists, so
-		// this is a warning, not an error; the owner is recorded as absent so every
-		// later plan keeps showing the difference.
+		// this is a warning, not an error. State keeps the planned owner (a value
+		// differing from the plan would be an inconsistent result); a private-state
+		// key makes every later refresh repeat the warning.
 		resp.Diagnostics.AddWarning("Owner was not confirmed",
 			"the org was created but the server did not confirm the declared owner; it was not applied "+
 				"(the control-plane and identity-api must accept `owner`); no member was added")
-		plan.Owner = nil
+		if resp.Private != nil { // nil only outside the framework (unit tests)
+			resp.Diagnostics.Append(resp.Private.SetKey(ctx, ownerUnconfirmedKey, []byte("true"))...)
+		}
 	}
 
 	res, err := r.client.ReadInstallationOrg(ctx, handle.PhysicalID)
@@ -280,6 +287,12 @@ func (r *orgResource) Read(ctx context.Context, req resource.ReadRequest, resp *
 		return
 	}
 	state.applyReadback(res.Spec)
+	// resp.Private is pre-populated from req.Private, so the key persists.
+	if flag, diags := req.Private.GetKey(ctx, ownerUnconfirmedKey); !diags.HasError() && len(flag) > 0 {
+		resp.Diagnostics.AddWarning("Owner was never confirmed",
+			"the org's declared owner was never confirmed by the server and was not applied; "+
+				"add a member through the org's membership")
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
