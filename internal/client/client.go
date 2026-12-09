@@ -112,7 +112,7 @@ type Handle struct {
 // is "member" (an existing account) or "invited" (a new address, invitation
 // sent). Delivery is the invitation mail's outcome, present when invited.
 type OrgOwnerOutcome struct {
-	Outcome  string             `json:"outcome"`
+	Outcome  string            `json:"outcome"`
 	Delivery *OrgOwnerDelivery `json:"delivery,omitempty"`
 }
 

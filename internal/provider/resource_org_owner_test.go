@@ -129,7 +129,7 @@ func TestOrgCreateWithoutOwnerSendsNoOwnerKey(t *testing.T) {
 
 func TestOrgCreateWarnsWhenInvitationNotDelivered(t *testing.T) {
 	cases := map[string]*client.OrgOwnerOutcome{
-		"not sent": {Outcome: "invited", Delivery: &client.OrgOwnerDelivery{Outcome: "NOT_SENT", Reason: "mail_disabled"}},
+		"not sent":    {Outcome: "invited", Delivery: &client.OrgOwnerDelivery{Outcome: "NOT_SENT", Reason: "mail_disabled"}},
 		"no delivery": {Outcome: "invited"},
 	}
 	for name, answer := range cases {
