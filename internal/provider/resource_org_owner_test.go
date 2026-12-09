@@ -150,18 +150,16 @@ func TestOrgCreateWarnsWhenInvitationNotDelivered(t *testing.T) {
 	}
 }
 
-func TestOrgCreateWarnsWhenServerDoesNotConfirmOwner(t *testing.T) {
+func TestOrgCreateErrorsWhenServerDoesNotConfirmOwner(t *testing.T) {
 	diags, got := createOrg(t, &ownerFixture{}, ownerTestEmail)
-	if diags.HasError() || len(diags.Warnings()) != 1 {
-		t.Fatalf("want exactly one warning and no error: %v", diags)
+	errs := diags.Errors()
+	if len(errs) != 1 || errs[0].Summary() != "Owner not applied" {
+		t.Fatalf("want one Owner not applied error: %v", diags)
 	}
-	w := diags.Warnings()[0]
-	if !strings.Contains(w.Detail(), "did not confirm the declared owner") || strings.Contains(w.Summary()+w.Detail(), ownerTestEmail) {
-		t.Errorf("warning must say the owner was not confirmed and never name the email: %q", w.Detail())
+	if strings.Contains(errs[0].Summary()+errs[0].Detail(), ownerTestEmail) {
+		t.Errorf("the error must never name the email: %q", errs[0].Detail())
 	}
-	// The planned owner stays in state (null would be an inconsistent result after
-	// apply). The private-state flag that repeats the warning on Read is set only
-	// inside the framework, whose private state tests cannot build.
+	// State is still set, so the created org is recorded (tainted by the error).
 	if got != ownerTestEmail {
 		t.Errorf("state owner must equal the plan, got %q", got)
 	}
