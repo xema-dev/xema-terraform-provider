@@ -96,11 +96,6 @@ jobs:
           # XEMA-8331: the repo's test flavor ({active, flavors}), read by its tooling/ci/lq-flavors.mjs; unset means full. The pass only, never the precheck job.
           LQ_FLAVORS: ${{ vars.LQ_FLAVORS }}
         run: node "$TOOLS/tooling/agents/bin/land-queue" pass-remote run xema-terraform-provider
-      - name: Report the runner's memory pressure
-        # XEMA-8365: cgroup memory.events (max, oom, oom_kill) and memory.peak of this job, so an OOM is read from the run, not guessed.
-        # Never fails on a usage value; only on an unreadable file.
-        if: always()
-        run: node tooling/ci/generated/ci-parallelism.mjs --report
 
   precheck:
     name: Unit pre-check
