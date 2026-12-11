@@ -22,7 +22,7 @@ environment, optionally until a time, optionally conditioned (`where`) and narro
   own holdings: it binds or unbinds only what every operation granted is one those holdings hold and may delegate,
   else 403 `CONFERRAL_NOT_COVERED`, naming the operations.
 - An org service principal is named as a principal by `principal = { kind = "subject", ref = "service-principal:<id>" }`
-  (its identity id; the door also accepts `service:<id>` and stores the `service-principal:` form).
+  (its identity id). `service:<id>` names a workload, not a service principal; the door accepts it on create but reads back `service-principal:<id>`, so the plan warns and the binding is replaced on every plan.
 - The organization and the authority come only from that credential. The resource has no org or authority field.
 - A refusal by the door (403, for example `BINDING_AUTHORITY_NOT_ADMITTED` or `TOKEN_CLASS_NOT_PERMITTED`) is final:
   the error shows its code and message, and Terraform does not retry or fall back.
@@ -45,10 +45,10 @@ resource "xema_authorization_binding" "reviewers" {
 resource "xema_authorization_binding" "pipeline" {
   definition_id = xema_role.reviewer.id
 
-  # A service principal is a subject whose ref is "service:<principalId>".
+  # A service principal is a subject whose ref is "service-principal:<principalId>".
   principal = {
     kind = "subject"
-    ref  = "service:${xema_service_principal.pipeline.id}"
+    ref  = "service-principal:${xema_service_principal.pipeline.id}"
   }
 }
 
@@ -82,7 +82,7 @@ resource "xema_authorization_binding" "billing_reader" {
 ### Required
 
 - `principal` (Attributes) The principal that holds the binding. A change replaces the binding.
-  - `kind` (String) `membership`, `team`, `subject` or `principal_set`. A service principal is `kind = "subject"` with `ref = "service:<principalId>"`.
+  - `kind` (String) `membership`, `team`, `subject` or `principal_set`. A service principal is `kind = "subject"` with `ref = "service-principal:<principalId>"`.
   - `ref` (String) The principal's id.
 
 ### Optional
