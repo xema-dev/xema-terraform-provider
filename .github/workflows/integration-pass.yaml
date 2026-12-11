@@ -42,7 +42,7 @@ jobs:
   pass:
     if: startsWith(github.ref_name, 'lq-candidate/')
     name: Integration pass
-    runs-on: [general, x64]
+    runs-on: [blacksmith-2vcpu-ubuntu-2604]
     timeout-minutes: 240
     env:
       # XEMA-8365: repo variables override the runner sizing constants read by tooling/ci/generated/ci-parallelism.mjs
@@ -108,7 +108,7 @@ jobs:
     # Light only (lead D1507, XEMA-8152): no database, no Helm and no package-list checkout or its token (it derives and
     # tests nothing); land-queue's wait cap is this timeout-minutes plus a runner-queue allowance (XEMA-11819), read from the rendered workflow. Every pre-check runs on the general pool, the
     # typechecking one too (owner 11-18, XEMA-8644: general runners are 8 GiB), never on large or the pass's lq runner (XEMA-8692).
-    runs-on: [general, x64]
+    runs-on: [blacksmith-2vcpu-ubuntu-2604]
     # XEMA-11819: 88 = ceil(1.25 x 70 min), the largest measured pre-check (run 46196125175, a kernel-contracts change that typechecks its dependents).
     timeout-minutes: 88
     steps:
