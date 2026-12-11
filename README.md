@@ -14,7 +14,7 @@ fallback.
 
 | Attribute  | Env var          | Description                                   |
 | ---------- | ---------------- | --------------------------------------------- |
-| `endpoint` | `XEMA_ENDPOINT`  | Control-plane-api base URL.                   |
+| `endpoint` | `XEMA_ENDPOINT`  | Gateway URL of control-plane-api: `https://api.<installation-domain>/api/control-plane-api` (dev: `https://api.dev.xema.dev/api/control-plane-api`); the provider appends `/control-plane/...` itself. |
 | `org`      | `XEMA_ORG`       | Xema organization id (optional; omit for operator mode). |
 | `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_standing_grant`, `xema_installation_binding` and `xema_service_consent`; they refuse without it. |
 | `token`    | `XEMA_TOKEN`     | Bearer token (sensitive): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
@@ -29,7 +29,7 @@ terraform {
 }
 
 provider "xema" {
-  endpoint = "https://control-plane.xema.dev"
+  endpoint = "https://api.dev.xema.dev/api/control-plane-api"
   org      = "org_123"
   token    = var.xema_token
 }
@@ -47,6 +47,11 @@ needs an org-admin person token. For each verb the principal must hold, through
 a role binding in the org (never a lend), every operation that verb reaches;
 without one the control plane refuses it 403
 `service-principal-lacks-receiving-operation`, naming the operation.
+
+The provider takes a ready bearer token; it mints none. The pipeline gets one
+with the OAuth client-credentials grant against the principal's
+`token_endpoint`, and **must request `scope=audience:platform`**: without it the
+token has no control-plane audience and every call is refused with 401.
 
 For `xema_authorization_binding` the principal needs:
 
@@ -103,7 +108,7 @@ is the created org's id.
 ```hcl
 provider "xema" {
   alias    = "operator"
-  endpoint = "https://control-plane.xema.dev"
+  endpoint = "https://api.dev.xema.dev/api/control-plane-api"
   token    = var.platform_admin_token
 }
 
@@ -114,7 +119,7 @@ resource "xema_org" "acme" {
 }
 
 provider "xema" {
-  endpoint = "https://control-plane.xema.dev"
+  endpoint = "https://api.dev.xema.dev/api/control-plane-api"
   org      = xema_org.acme.id
   token    = var.org_admin_token
 }

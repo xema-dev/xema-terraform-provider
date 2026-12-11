@@ -9,7 +9,7 @@ terraform {
 # Endpoint / org / token may also be supplied via the
 # XEMA_ENDPOINT / XEMA_ORG / XEMA_TOKEN environment variables.
 provider "xema" {
-  endpoint = "https://control-plane.xema.dev"
+  endpoint = "https://api.dev.xema.dev/api/control-plane-api"
   org      = "org_123"
   token    = var.xema_token
 }
@@ -191,6 +191,8 @@ resource "xema_role_assignment" "pipeline_biome_installer" {
 # xema_service_principal.pipeline.audience. Without that scope the token has no
 # audience and the exchange answers 401 TOKEN_AUDIENCE_MISSING. audience can be
 # null (the service reports none): then do not build the scope from it.
+# The client-credentials token must request `scope=audience:platform` (the
+# control plane's audience), else every call is refused with 401.
 resource "xema_service_principal" "pipeline" {
   name             = "ci-pipeline"
   display_name     = "CI pipeline"
