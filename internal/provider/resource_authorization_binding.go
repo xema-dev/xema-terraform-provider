@@ -164,7 +164,7 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:    true,
-						Description: "Kind of principal: `membership`, `team`, `subject` or `principal_set`. A service principal is `kind = \"subject\"` with `ref = \"service:<principalId>\"`.",
+						Description: "Kind of principal: `membership`, `team`, `subject` or `principal_set`. A service principal is `kind = \"subject\"` with `ref = \"service-principal:<principalId>\"`.",
 					},
 					"ref": schema.StringAttribute{
 						Required:    true,
@@ -232,7 +232,7 @@ func (r *authorizationBindingResource) Configure(_ context.Context, req resource
 // its one target ref, the principal kind, `where` as an object and the
 // `except` cap. The door stays the judge of everything else.
 func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var targetKind, principalKind types.String
+	var targetKind, principalKind, principalRef types.String
 	var where jsontypes.Normalized
 	var except types.Set
 	targets := map[string]types.String{}
@@ -243,6 +243,7 @@ func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req r
 		targets[field] = v
 	}
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("principal").AtName("kind"), &principalKind)...)
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("principal").AtName("ref"), &principalRef)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("where"), &where)...)
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("except"), &except)...)
 	if resp.Diagnostics.HasError() {
@@ -280,6 +281,10 @@ func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req r
 		resp.Diagnostics.AddAttributeError(path.Root("principal").AtName("kind"), "Invalid principal kind",
 			fmt.Sprintf("principal.kind must be one of %v, got %q.", bindingPrincipals, principalKind.ValueString()))
 	}
+	if known(principalKind) && principalKind.ValueString() == "subject" && known(principalRef) && workloadServiceUUIDRef.MatchString(principalRef.ValueString()) {
+		resp.Diagnostics.AddAttributeWarning(path.Root("principal").AtName("ref"), "Service principal ref is not stored as written",
+			"a service principal is named service-principal:<id>; service:<id> is read back as service-principal:<id> and the binding is replaced on every plan.")
+	}
 	if known(where) {
 		if _, err := whereObject(where); err != nil {
 			resp.Diagnostics.AddAttributeError(path.Root("where"), "Invalid where", err.Error())
@@ -290,6 +295,10 @@ func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req r
 			fmt.Sprintf("except takes at most %d entries.", maxBindingExcept))
 	}
 }
+
+// workloadServiceUUIDRef matches `service:<uuid>`, the form a service principal
+// is accepted in but never stored in (the door stores `service-principal:<uuid>`).
+var workloadServiceUUIDRef = regexp.MustCompile(`^service:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
 
 // sortedTargetFields is every target attribute, in a stable order for diagnostics.
 func sortedTargetFields() []string {

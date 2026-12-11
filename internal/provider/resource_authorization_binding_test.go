@@ -748,3 +748,45 @@ func TestAuthorizationBindingValidateConfigNamedRole(t *testing.T) {
 		})
 	}
 }
+
+func TestAuthorizationBindingValidateConfigWarnsOnServiceRef(t *testing.T) {
+	ctx := context.Background()
+	r := &authorizationBindingResource{}
+	sch, obj := bindingSchema(t, r)
+	str := func(v any) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
+	const id = "0b6f7f3e-5a0c-4a53-9f55-1f0c2f6d9a11"
+	cases := []struct {
+		name     string
+		kind     string
+		ref      string
+		wantWarn bool
+	}{
+		{"service uuid warns", "subject", "service:" + id, true},
+		{"service-principal uuid is clean", "subject", "service-principal:" + id, false},
+		{"workload name is clean", "subject", "service:billing", false},
+		{"other kind is clean", "team", "service:" + id, false},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			attrs := map[string]tftypes.Value{}
+			for name, typ := range obj.AttributeTypes {
+				attrs[name] = tftypes.NewValue(typ, nil)
+			}
+			attrs["definition_id"] = str("d1")
+			attrs["principal"] = tftypes.NewValue(obj.AttributeTypes["principal"], map[string]tftypes.Value{
+				"kind": str(c.kind), "ref": str(c.ref),
+			})
+			resp := resource.ValidateConfigResponse{}
+			r.ValidateConfig(ctx, resource.ValidateConfigRequest{Config: tfsdk.Config{Schema: sch, Raw: tftypes.NewValue(obj, attrs)}}, &resp)
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("unexpected error: %v", resp.Diagnostics)
+			}
+			if got := resp.Diagnostics.WarningsCount() == 1; got != c.wantWarn {
+				t.Errorf("warnings = %v, want warning %v", resp.Diagnostics, c.wantWarn)
+			}
+			if c.wantWarn && !strings.Contains(resp.Diagnostics.Warnings()[0].Detail(), "service-principal:<id>") {
+				t.Errorf("warning does not name the stored form: %v", resp.Diagnostics)
+			}
+		})
+	}
+}
