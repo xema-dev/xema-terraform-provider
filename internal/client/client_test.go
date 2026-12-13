@@ -7,10 +7,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 )
 
 func TestCreateSendsAuthAndOrgHeaders(t *testing.T) {
@@ -330,5 +333,158 @@ func TestHandleUnmarshalsOrgOwnerOutcome(t *testing.T) {
 	var bare Handle
 	if err := json.Unmarshal([]byte(`{"kind":"org","physicalId":"o-1"}`), &bare); err != nil || bare.Owner != nil {
 		t.Fatalf("absent owner must stay nil: %v %+v", err, bare.Owner)
+	}
+}
+
+// asyncServer answers 202 pending n times, then final; it records every request.
+type asyncServer struct {
+	*httptest.Server
+	mu                    sync.Mutex
+	keys, prefers, bodies []string
+	// first is closed when the first request arrives.
+	first chan struct{}
+}
+
+func newAsyncServer(t *testing.T, pending int, retryAfter string, final func(http.ResponseWriter)) *asyncServer {
+	t.Helper()
+	a := &asyncServer{first: make(chan struct{})}
+	a.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		a.mu.Lock()
+		a.keys = append(a.keys, r.Header.Get("Idempotency-Key"))
+		a.prefers = append(a.prefers, r.Header.Get("Prefer"))
+		a.bodies = append(a.bodies, string(b))
+		n := len(a.keys)
+		if n == 1 {
+			close(a.first)
+		}
+		a.mu.Unlock()
+		if n <= pending {
+			if retryAfter != "" {
+				w.Header().Set("Retry-After", retryAfter)
+			}
+			w.WriteHeader(http.StatusAccepted)
+			writeData(w, map[string]any{"state": "pending", "operationId": "op-1", "stage": "running"})
+			return
+		}
+		final(w)
+	}))
+	t.Cleanup(a.Close)
+	return a
+}
+
+func (a *asyncServer) assertSameRequest(t *testing.T, n int) {
+	t.Helper()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if len(a.keys) != n {
+		t.Fatalf("requests = %d, want %d", len(a.keys), n)
+	}
+	for i := range a.keys {
+		if a.keys[i] != "key-1" || a.prefers[i] != "respond-async" || a.bodies[i] != a.bodies[0] {
+			t.Errorf("request %d: key %q prefer %q body %q; every re-send must be identical", i, a.keys[i], a.prefers[i], a.bodies[i])
+		}
+	}
+}
+
+func TestCreateAsyncFollowsPendingToCreated(t *testing.T) {
+	a := newAsyncServer(t, 2, "0", func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusCreated)
+		writeData(w, Handle{Kind: "biome-install", PhysicalID: "inst-1"})
+	})
+	c := New(a.URL, "org-1", "tok", a.Client())
+	h, err := c.CreateAsync(context.Background(), "biome-install", map[string]any{"biomeId": "b"}, "key-1")
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if h.PhysicalID != "inst-1" {
+		t.Errorf("physical id = %q", h.PhysicalID)
+	}
+	a.assertSameRequest(t, 3)
+}
+
+func TestCreateAsyncPendingThenRefusalIsTheTypedError(t *testing.T) {
+	a := newAsyncServer(t, 1, "0", func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_, _ = w.Write([]byte(`{"code":"CONTROL_PLANE_BIOME_INSTALL_CONSENT_REFUSED"}`))
+	})
+	c := New(a.URL, "org-1", "tok", a.Client())
+	_, err := c.CreateAsync(context.Background(), "biome-install", map[string]any{}, "key-1")
+	if apiErr := AsAPIError(err, "CONTROL_PLANE_BIOME_INSTALL_CONSENT_REFUSED"); apiErr == nil || apiErr.Status != 422 {
+		t.Fatalf("want the 422 typed refusal, got %v", err)
+	}
+	a.assertSameRequest(t, 2)
+}
+
+func TestCreateAsyncPendingThenTransient503(t *testing.T) {
+	a := newAsyncServer(t, 1, "0", func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"code":"TRANSIENT"}`))
+	})
+	c := New(a.URL, "org-1", "tok", a.Client())
+	_, err := c.CreateAsync(context.Background(), "biome-install", map[string]any{}, "key-1")
+	var apiErr *APIError
+	if !errors.As(err, &apiErr) || apiErr.Status != 503 {
+		t.Fatalf("want the 503 APIError, got %v", err)
+	}
+	a.assertSameRequest(t, 2)
+}
+
+func TestDeleteAsyncFollowsPendingToDone(t *testing.T) {
+	a := newAsyncServer(t, 1, "0", func(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) })
+	c := New(a.URL, "org-1", "tok", a.Client())
+	if err := c.DeleteAsync(context.Background(), "biome-install", "inst-1", "key-1"); err != nil {
+		t.Fatalf("delete: %v", err)
+	}
+	a.assertSameRequest(t, 2)
+}
+
+func TestCreateAsyncCancelDuringTheWaitEndsTheLoop(t *testing.T) {
+	a := newAsyncServer(t, 100, "3600", nil)
+	c := New(a.URL, "org-1", "tok", a.Client())
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, err := c.CreateAsync(ctx, "biome-install", map[string]any{}, "key-1")
+		done <- err
+	}()
+	// The first request arrived, so the client is answering it or already waiting
+	// the hour out; cancel ends the loop either way.
+	<-a.first
+	cancel()
+	if err := <-done; !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	a.assertSameRequest(t, 1)
+}
+
+func TestCreateAsyncHonoursRetryAfter(t *testing.T) {
+	a := newAsyncServer(t, 1, "1", func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusCreated)
+		writeData(w, Handle{PhysicalID: "inst-1"})
+	})
+	c := New(a.URL, "org-1", "tok", a.Client())
+	start := time.Now()
+	if _, err := c.CreateAsync(context.Background(), "biome-install", map[string]any{}, "key-1"); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if got := time.Since(start); got < time.Second {
+		t.Errorf("re-sent after %v, want at least the 1s Retry-After", got)
+	}
+}
+
+func TestSynchronousCreateDoesNotOptIn(t *testing.T) {
+	a := newAsyncServer(t, 0, "", func(w http.ResponseWriter) {
+		w.WriteHeader(http.StatusCreated)
+		writeData(w, Handle{PhysicalID: "p-1"})
+	})
+	c := New(a.URL, "org-1", "tok", a.Client())
+	if _, err := c.Create(context.Background(), "project", map[string]any{}); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.prefers[0] != "" || a.keys[0] != "" {
+		t.Errorf("a synchronous Create must not opt in: prefer %q key %q", a.prefers[0], a.keys[0])
 	}
 }

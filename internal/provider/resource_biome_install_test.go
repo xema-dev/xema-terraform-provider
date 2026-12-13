@@ -557,3 +557,30 @@ func TestBiomeInstallReadbackOfAbsentOrEmptyEqualsTheDefault(t *testing.T) {
 		}
 	}
 }
+
+// An import sets only the id; Read then fills what the server reports and
+// leaves accept_permissions (intent, never read back) exactly as it was.
+func TestBiomeInstallReadAfterImportKeepsAcceptPermissionsUntouched(t *testing.T) {
+	fake := fakeBiomeInstallControlPlane(t)
+	fake.sent = map[string]any{"biomeId": "slack-connector", "configJson": map[string]any{}, "connections": []any{}, "resources": []any{}}
+	r := &biomeInstallResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
+	sch, obj := biomeInstallSchema(t, r)
+
+	imp := resource.ImportStateResponse{State: tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}}
+	r.ImportState(context.Background(), resource.ImportStateRequest{ID: "inst-1"}, &imp)
+	if imp.Diagnostics.HasError() {
+		t.Fatalf("import: %v", imp.Diagnostics)
+	}
+	read := resource.ReadResponse{State: imp.State}
+	r.Read(context.Background(), resource.ReadRequest{State: imp.State}, &read)
+	if read.Diagnostics.HasError() {
+		t.Fatalf("read: %v", read.Diagnostics)
+	}
+	got := stateAccept(t, read.State)
+	if !got.AcceptPermissions.IsNull() {
+		t.Errorf("Read set accept_permissions after import: %#v", got.AcceptPermissions)
+	}
+	if got.BiomeID.ValueString() != "slack-connector" || got.ID.ValueString() != "inst-1" {
+		t.Errorf("read-back after import = %#v", got)
+	}
+}

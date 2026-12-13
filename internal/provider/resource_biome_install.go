@@ -221,7 +221,13 @@ func (r *biomeInstallResource) Create(ctx context.Context, req resource.CreateRe
 		resp.Diagnostics.AddError("Invalid biome install spec", err.Error())
 		return
 	}
-	handle, err := r.client.Create(ctx, biomeInstallKind, spec)
+	// One key for this Create call, kept across the client's re-sends of a pending install.
+	key, err := newIdempotencyKey()
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to create biome install", err.Error())
+		return
+	}
+	handle, err := r.client.CreateAsync(ctx, biomeInstallKind, spec, key)
 	if err != nil {
 		resp.Diagnostics.AddError(biomeInstallFailure("Failed to create biome install", err, plan.AcceptPermissions))
 		return
@@ -284,7 +290,12 @@ func (r *biomeInstallResource) Delete(ctx context.Context, req resource.DeleteRe
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if err := r.client.Delete(ctx, biomeInstallKind, state.ID.ValueString()); err != nil && !client.IsNotFound(err) {
+	key, err := newIdempotencyKey()
+	if err != nil {
+		resp.Diagnostics.AddError("Failed to delete biome install", err.Error())
+		return
+	}
+	if err := r.client.DeleteAsync(ctx, biomeInstallKind, state.ID.ValueString(), key); err != nil && !client.IsNotFound(err) {
 		resp.Diagnostics.AddError("Failed to delete biome install", err.Error())
 	}
 }
