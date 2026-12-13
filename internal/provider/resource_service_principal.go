@@ -455,7 +455,7 @@ func servicePrincipalGone(res *client.Resource) bool {
 	return false
 }
 
-// newIdempotencyKey returns a random UUID (v4) for one rotation request.
+// newIdempotencyKey returns a random UUID (v4) for one idempotent request.
 func newIdempotencyKey() (string, error) {
 	var b [16]byte
 	if _, err := rand.Read(b[:]); err != nil {

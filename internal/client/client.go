@@ -43,7 +43,11 @@ import (
 	"io"
 	"net/http"
 	neturl "net/url"
+	"strconv"
 	"strings"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-log/tflog"
 )
 
 // orgHeader is the canonical Xema tenant-routing header.
@@ -241,21 +245,42 @@ func (c *Client) doURLWithHeaders(ctx context.Context, method, url string, heade
 // refuses an org-pending client and sends the X-Xema-Org-Id header. An
 // installation-scoped call (withOrg false) depends on neither.
 func (c *Client) doRequest(ctx context.Context, method, url string, headers map[string]string, body any, out any, withOrg bool) error {
+	_, raw, err := c.send(ctx, method, url, headers, body, withOrg)
+	if err != nil {
+		return err
+	}
+	if out != nil && len(raw) > 0 {
+		return decodeData(raw, out)
+	}
+	return nil
+}
+
+// response is what send reports of a 2xx answer.
+type response struct {
+	status int
+	// retryAfter is the Retry-After header in seconds; negative when absent or
+	// not a non-negative integer.
+	retryAfter time.Duration
+}
+
+// send performs one request and returns the 2xx answer's status and raw body.
+// A non-2xx answer is the APIError.
+func (c *Client) send(ctx context.Context, method, url string, headers map[string]string, body any, withOrg bool) (response, []byte, error) {
 	if withOrg && c.orgPending {
-		return fmt.Errorf("the provider org is not known yet; it cannot be used before apply")
+		return response{}, nil, fmt.Errorf("the provider org is not known yet; it cannot be used before apply")
 	}
 	var rdr io.Reader
 	if body != nil {
 		buf, err := json.Marshal(body)
 		if err != nil {
-			return fmt.Errorf("marshal request body: %w", err)
+			return response{}, nil, fmt.Errorf("marshal request body: %w", err)
 		}
 		rdr = bytes.NewReader(buf)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, url, rdr)
 	if err != nil {
-		return fmt.Errorf("build request: %w", err)
+		return response{}, nil, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Authorization", "Bearer "+c.token)
 	if withOrg && c.org != "" {
@@ -271,25 +296,26 @@ func (c *Client) doRequest(ctx context.Context, method, url string, headers map[
 
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return fmt.Errorf("call control-plane: %w", err)
+		return response{}, nil, fmt.Errorf("call control-plane: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
 	raw, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return fmt.Errorf("read response: %w", err)
+		return response{}, nil, fmt.Errorf("read response: %w", err)
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		apiErr := &APIError{Status: resp.StatusCode, body: string(raw)}
 		_ = json.Unmarshal(raw, apiErr) // best-effort envelope decode
-		return apiErr
+		return response{}, nil, apiErr
 	}
 
-	if out != nil && len(raw) > 0 {
-		return decodeData(raw, out)
+	out := response{status: resp.StatusCode, retryAfter: -1}
+	if secs, perr := strconv.Atoi(resp.Header.Get("Retry-After")); perr == nil && secs >= 0 {
+		out.retryAfter = time.Duration(secs) * time.Second
 	}
-	return nil
+	return out, raw, nil
 }
 
 // dataEnvelope is the success envelope every control-plane-api route answers
@@ -328,6 +354,71 @@ func (c *Client) Create(ctx context.Context, kind string, spec map[string]any) (
 		return nil, err
 	}
 	return &h, nil
+}
+
+// defaultAsyncRetryAfter is the wait before re-sending a pending long-running
+// request whose 202 carried no Retry-After.
+const defaultAsyncRetryAfter = 5 * time.Second
+
+// pendingOperation is the body of a 202: the long-running operation is still
+// running.
+type pendingOperation struct {
+	State       string `json:"state"`
+	OperationID string `json:"operationId"`
+	Stage       string `json:"stage"`
+}
+
+// CreateAsync is Create for a long-running kind: it opts in to a 202 (`Prefer:
+// respond-async`) and, while the control plane answers 202, waits Retry-After
+// and sends the identical request again with the same idempotencyKey. Any other
+// answer ends the loop; only ctx bounds it.
+func (c *Client) CreateAsync(ctx context.Context, kind string, spec map[string]any, idempotencyKey string) (*Handle, error) {
+	var h Handle
+	if err := c.doAsync(ctx, http.MethodPost, c.url(kind, ""), specBody{Spec: spec}, idempotencyKey, &h); err != nil {
+		return nil, err
+	}
+	return &h, nil
+}
+
+// DeleteAsync is Delete for a long-running kind; see CreateAsync.
+func (c *Client) DeleteAsync(ctx context.Context, kind, id, idempotencyKey string) error {
+	return c.doAsync(ctx, http.MethodDelete, c.url(kind, id), nil, idempotencyKey, nil)
+}
+
+func (c *Client) doAsync(ctx context.Context, method, url string, body any, idempotencyKey string, out any) error {
+	headers := map[string]string{"Idempotency-Key": idempotencyKey, "Prefer": "respond-async"}
+	for {
+		res, raw, err := c.send(ctx, method, url, headers, body, true)
+		if err != nil {
+			return err
+		}
+		if res.status != http.StatusAccepted {
+			if out != nil && len(raw) > 0 {
+				return decodeData(raw, out)
+			}
+			return nil
+		}
+		var pending pendingOperation
+		if err := decodeData(raw, &pending); err != nil {
+			return fmt.Errorf("decode pending operation: %w", err)
+		}
+		wait := res.retryAfter
+		if wait < 0 {
+			wait = defaultAsyncRetryAfter
+		}
+		tflog.Info(ctx, "long-running operation still pending", map[string]any{
+			"operation_id": pending.OperationID,
+			"stage":        pending.Stage,
+			"retry_after":  wait.String(),
+		})
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return fmt.Errorf("wait for operation %s (stage %q): %w", pending.OperationID, pending.Stage, ctx.Err())
+		case <-timer.C:
+		}
+	}
 }
 
 // Resolvable asks whether the references spec names resolve in the caller's
