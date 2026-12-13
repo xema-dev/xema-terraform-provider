@@ -177,9 +177,16 @@ func TestBiomeInstallUpdateSendsAndKeepsAcceptPermissions(t *testing.T) {
 	}
 	sch, obj := biomeInstallSchema(t, r)
 	accept := false
+	plan := biomeInstallPlan(obj, "inst-1", &accept)
+	// A server-held field changes too, so the update goes to the control plane.
+	var planVals map[string]tftypes.Value
+	if err := plan.As(&planVals); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	planVals["config_json"] = tftypes.NewValue(tftypes.String, `{"defaultChannel":"#ops"}`)
 	resp := resource.UpdateResponse{State: createResp.State}
 	r.Update(context.Background(), resource.UpdateRequest{
-		Plan:  tfsdk.Plan{Schema: sch, Raw: biomeInstallPlan(obj, "inst-1", &accept)},
+		Plan:  tfsdk.Plan{Schema: sch, Raw: tftypes.NewValue(obj, planVals)},
 		State: createResp.State,
 	}, &resp)
 	if resp.Diagnostics.HasError() {
@@ -582,5 +589,30 @@ func TestBiomeInstallReadAfterImportKeepsAcceptPermissionsUntouched(t *testing.T
 	}
 	if got.BiomeID.ValueString() != "slack-connector" || got.ID.ValueString() != "inst-1" {
 		t.Errorf("read-back after import = %#v", got)
+	}
+}
+
+// The one plan an import leaves is accept_permissions null -> configured. It
+// acts only at create, so the update makes no remote call and state takes the
+// planned value.
+func TestBiomeInstallUpdateOfOnlyAcceptPermissionsMakesNoRemoteCall(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		t.Errorf("unexpected remote call: %s %s", r.Method, r.URL.Path)
+	}))
+	t.Cleanup(srv.Close)
+	r := &biomeInstallResource{client: client.New(srv.URL, "org-1", "tok", srv.Client())}
+	sch, obj := biomeInstallSchema(t, r)
+	prior := biomeInstallPlan(obj, "inst-1", nil)
+	accept := true
+	resp := resource.UpdateResponse{State: tfsdk.State{Schema: sch, Raw: prior}}
+	r.Update(context.Background(), resource.UpdateRequest{
+		Plan:  tfsdk.Plan{Schema: sch, Raw: biomeInstallPlan(obj, "inst-1", &accept)},
+		State: tfsdk.State{Schema: sch, Raw: prior},
+	}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("update: %v", resp.Diagnostics)
+	}
+	if got := stateAccept(t, resp.State); got.AcceptPermissions.IsNull() || !got.AcceptPermissions.ValueBool() || got.ID.ValueString() != "inst-1" {
+		t.Errorf("state = %#v, want accept_permissions true and the id kept", got)
 	}
 }

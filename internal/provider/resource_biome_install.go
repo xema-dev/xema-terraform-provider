@@ -166,6 +166,15 @@ func (m biomeInstallModel) toSpec() (map[string]any, error) {
 	return spec, nil
 }
 
+// sameServerFields reports whether m and o agree on every field the server holds,
+// that is, everything but the accept_permissions intent.
+func (m biomeInstallModel) sameServerFields(o biomeInstallModel) bool {
+	return m.BiomeID.Equal(o.BiomeID) &&
+		m.ConfigJson.Equal(o.ConfigJson) &&
+		m.Connections.Equal(o.Connections) &&
+		m.Resources.Equal(o.Resources)
+}
+
 // applyReadback sets the fields the server reports. AcceptPermissions is not
 // one of them, so the value in the model (the configured intent) is kept.
 func (m *biomeInstallModel) applyReadback(spec map[string]any) {
@@ -264,9 +273,17 @@ func (r *biomeInstallResource) Read(ctx context.Context, req resource.ReadReques
 }
 
 func (r *biomeInstallResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan biomeInstallModel
+	var plan, state biomeInstallModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// accept_permissions acts only at create, so a change to it alone (the one
+	// plan an import leaves) updates nothing remotely: state takes the planned intent.
+	if plan.sameServerFields(state) {
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 		return
 	}
 
