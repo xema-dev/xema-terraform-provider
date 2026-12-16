@@ -38,7 +38,7 @@ func NewRoleResource() resource.Resource {
 // roleModel mirrors the role kind spec (slug, displayName, description, pattern)
 // plus the server-owned physical id stored in state. The slug is the immutable
 // natural key; built-in roles are not manageable here. Who holds the role is
-// not part of it: that is `xema_role_assignment`.
+// not part of it: that is `xema_authorization_binding`.
 type roleModel struct {
 	ID          types.String         `tfsdk:"id"`
 	Slug        types.String         `tfsdk:"slug"`
@@ -54,7 +54,7 @@ func (r *roleResource) Metadata(_ context.Context, req resource.MetadataRequest,
 func (r *roleResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "A Xema custom role: a role definition whose `pattern` says what it permits, managed through " +
-			"authorization-api via the control plane. Who holds the role is declared with `xema_role_assignment`.",
+			"authorization-api via the control plane. Who holds the role is declared with `xema_authorization_binding`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -124,4 +125,12 @@ func stringList(spec map[string]any, key string) []string {
 		}
 	}
 	return out
+}
+
+// sameInstant reports whether two RFC 3339 strings name the same time, so the
+// server's ISO form of `until` does not read as a change from the declared one.
+func sameInstant(a, b string) bool {
+	ta, errA := time.Parse(time.RFC3339, a)
+	tb, errB := time.Parse(time.RFC3339, b)
+	return errA == nil && errB == nil && ta.Equal(tb)
 }

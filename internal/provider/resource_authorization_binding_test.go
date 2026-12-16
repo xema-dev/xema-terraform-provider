@@ -470,6 +470,39 @@ func TestAuthorizationBindingMovesFromRoleAssignment(t *testing.T) {
 	}
 }
 
+func TestAuthorizationBindingMovesFromRoleAssignmentWithNullPrincipal(t *testing.T) {
+	ctx := context.Background()
+	r := newBindingResource(fakeBindingControlPlane(t))
+	targetSchema, targetObj := bindingSchema(t, r)
+
+	movers := r.MoveState(ctx)
+	sourceSchema := *movers[0].SourceSchema
+	source := tfsdk.State{Schema: sourceSchema, Raw: tftypes.NewValue(sourceSchema.Type().TerraformType(ctx), nil)}
+	old := roleAssignmentModel{
+		ID:             types.StringValue("binding-2"),
+		DefinitionID:   types.StringValue("ckrole1"),
+		ScopeRef:       types.StringValue("org-root"),
+		EnvironmentRef: types.StringNull(),
+		Until:          types.StringNull(),
+	}
+	if diags := source.Set(ctx, &old); diags.HasError() {
+		t.Fatalf("source: %v", diags)
+	}
+
+	resp := resource.MoveStateResponse{TargetState: tfsdk.State{Schema: targetSchema, Raw: tftypes.NewValue(targetObj, nil)}}
+	movers[0].StateMover(ctx, resource.MoveStateRequest{SourceTypeName: "xema_role_assignment", SourceState: &source}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("move: %v", resp.Diagnostics)
+	}
+	var moved authorizationBindingModel
+	if diags := resp.TargetState.Get(ctx, &moved); diags.HasError() {
+		t.Fatalf("target: %v", diags)
+	}
+	if moved.ID.ValueString() != "binding-2" || moved.Principal != nil {
+		t.Errorf("a null principal moves as null, got %#v", moved)
+	}
+}
+
 func TestAuthorizationBindingUpdateIsRefused(t *testing.T) {
 	var resp resource.UpdateResponse
 	(&authorizationBindingResource{}).Update(context.Background(), resource.UpdateRequest{}, &resp)
@@ -501,14 +534,6 @@ func TestAuthorizationBindingSchemaReplacesOnEveryUserField(t *testing.T) {
 		if _, ok := sch.Attributes[name]; ok {
 			t.Errorf("%s must not exist: the org and the authority are the credential's", name)
 		}
-	}
-}
-
-func TestRoleAssignmentIsDeprecated(t *testing.T) {
-	sch, _ := roleAssignmentSchema(t, &roleAssignmentResource{})
-	if !strings.Contains(sch.DeprecationMessage, "next major provider release") ||
-		!strings.Contains(sch.DeprecationMessage, "xema_authorization_binding") {
-		t.Errorf("deprecation = %q", sch.DeprecationMessage)
 	}
 }
 

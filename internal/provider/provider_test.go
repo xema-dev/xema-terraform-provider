@@ -57,8 +57,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 33 {
-		t.Fatalf("expected 33 resources, got %d", got)
+	if got := len(resources); got != 31 {
+		t.Fatalf("expected 31 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -70,7 +70,6 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 		"xema_directory_binding":            false,
 		"xema_public_exposure":              false,
 		"xema_role":                         false,
-		"xema_role_assignment":              false,
 		"xema_authorization_binding":        false,
 		"xema_authorization_relationship":   false,
 		"xema_guardrail":                    false,
@@ -91,7 +90,6 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 		"xema_egress_destinations":          false,
 		"xema_connection":                   false,
 		"xema_connector_credential_binding": false,
-		"xema_standing_grant":               false,
 		"xema_service_consent":              false,
 		"xema_installation_binding":         false,
 		"xema_federated_credential":         false,
@@ -132,8 +130,8 @@ func TestResourceSchemasValid(t *testing.T) {
 		}
 	}
 
-	if got := len(xp.DataSources(context.Background())); got != 29 {
-		t.Fatalf("expected 29 data sources, got %d", got)
+	if got := len(xp.DataSources(context.Background())); got != 28 {
+		t.Fatalf("expected 28 data sources, got %d", got)
 	}
 }
 
@@ -142,7 +140,6 @@ func TestResourceSchemasValid(t *testing.T) {
 // control-plane kind a data source could read. A federated credential is a
 // sub-resource of a service principal, with no kind of its own. A new entry needs that reason.
 var gatewayResources = map[string]bool{
-	"xema_standing_grant":       true,
 	"xema_service_consent":      true,
 	"xema_installation_binding": true,
 	"xema_federated_credential": true,

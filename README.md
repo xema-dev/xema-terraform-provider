@@ -16,7 +16,7 @@ fallback.
 | ---------- | ---------------- | --------------------------------------------- |
 | `endpoint` | `XEMA_ENDPOINT`  | Gateway URL of control-plane-api: `https://api.<installation-domain>/api/control-plane-api` (dev: `https://api.dev.xema.dev/api/control-plane-api`); the provider appends `/control-plane/...` itself. |
 | `org`      | `XEMA_ORG`       | Xema organization id (optional; omit for operator mode). |
-| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_standing_grant`, `xema_installation_binding` and `xema_service_consent`; they refuse without it. |
+| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_installation_binding` and `xema_service_consent`; they refuse without it. |
 | `token`    | `XEMA_TOKEN`     | Bearer token (sensitive): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
 
 ```hcl
@@ -79,7 +79,7 @@ For `xema_biome_install` the service needs two grants in that org:
   and `bound = "grantor"` (see `examples/main.tf`); without them the binding is
   refused with 400 `BINDING_RESOLVES_TO_NOTHING`.
 
-An org admin declares the roles and their `xema_role_assignment`s once, with a
+An org admin declares the roles and their `xema_authorization_binding`s once, with a
 person's credential.
 
 ```hcl
@@ -175,7 +175,6 @@ namespace is reserved and refused.
 | `xema_agent`                    | `agent`                 | llm-registry-api      |
 | `xema_skill`                    | `skill`                 | skill-registry-api    |
 | `xema_role`                     | `role`                  | authorization-api     |
-| `xema_role_assignment`          | `role-assignment`       | authorization-api     |
 | `xema_authorization_binding`    | `authorization-binding` | authorization-api     |
 | `xema_authorization_relationship` | `authorization-relationship` | authorization-api |
 | `xema_guardrail`                | `guardrail`             | authorization-api     |
@@ -195,7 +194,6 @@ namespace is reserved and refused.
 | `xema_egress_destinations`      | `egress-destinations`   | biome-host-api        |
 | `xema_connection`               | `connection`            | connector-gateway-api |
 | `xema_connector_credential_binding` | `credential-binding` | credential-broker-api |
-| `xema_standing_grant`           | (gateway, no kind)      | authorization-api     |
 | `xema_service_consent`          | (gateway, no kind)      | biome-host-api        |
 | `xema_installation_binding`     | (gateway, no kind)      | authorization-api     |
 
@@ -289,22 +287,6 @@ or key-order differences never show as drift.
 > action (such as `authorization:installation-consent.decide@1`) is reached only by a clause
 > whose `where` names its access class and whose `bound` is `grantor`. `grants` is retired: the control plane refuses it with 400
 > `ROLE_SPEC_FIELD_RETIRED`. Who holds the role is not part of it.
-> **`xema_role_assignment`** (deprecated: use `xema_authorization_binding`) binds one role definition to one principal
-> (`definition_id`, usually `xema_role.<name>.id`; `principal = { kind, ref }`
-> such as `service` or `user`), optionally at a `scope_ref` (unset is the org
-> root, which reads back), in an `environment_ref`, and until an RFC 3339
-> `until`. A binding cannot be updated, so every attribute replaces it; its id
-> is the binding id (import with that), and destroying one that is already gone
-> succeeds. `role_id`, `subject_kind` and `subject_ref` are retired (400
-> `ROLE_ASSIGNMENT_SPEC_FIELD_RETIRED`). The credential running Terraform must
-> be a person's (an org admin who may confer the role): this deprecated kind refuses a
-> service token. A pipeline assigns roles with `xema_authorization_binding`.
-> **`xema_standing_grant`** writes a standing capability grant (for example a service principal's
-> `biome:install@1`) with `subject_kind`, `subject_ref`, `capability`, `environment`, a write-only
-> `reason` (Terraform 1.11+), and optional `where` and `credential_binding_id`. It calls the
-> authorization-api org-admin grant routes through `api_base_url`, so a person's org-admin credential
-> is required and the API's refusal is shown as sent. Every attribute replaces it; import it by grant id
-> (`reason` is never returned, so an import plans no change); destroying it revokes it.
 > **`xema_service_consent`** lends an org administrator's consent right to a service principal
 > (`principal`) through biome-host-api (`api_base_url`), so pipeline installs settle consent. The API admits
 > it only for a person's own user token holding `biome:service-consent.lend@1`; a service or delegation
@@ -341,7 +323,7 @@ or key-order differences never show as drift.
 > and restrict access to it.** Write the secret straight into your CI secret store
 > (for example a `github_actions_secret` or a Key Vault secret resource), not into
 > an output. Give a pipeline's principal roles that confer no authority: assigning
-> roles needs a person's token (see `xema_role_assignment`). Import by principal
+> roles needs a person's token (see `xema_authorization_binding`). Import by principal
 > id; an imported principal has a null `client_secret`, so rotate to obtain one.
 > A create or rotation that returns no secret is an error, never an empty secret.
 > The computed `audience` is the one audience the credential is bound to, as the
@@ -415,13 +397,42 @@ as a computed attribute.
 ### Breaking changes in v0.6.0
 
 `xema_grant` and `data.xema_grant` are removed. Declare a `xema_role` with the
-capability in its `pattern` and assign it with `xema_role_assignment`. Before
+capability in its `pattern` and assign it with `xema_authorization_binding`. Before
 upgrading, run `terraform state rm` on every `xema_grant` resource and
 `data.xema_grant` address, or the new provider cannot read the old state.
 
 `xema_service_principal` needs a person's org-admin token: a service token is
 refused. A principal still `REVOKING` keeps its name, so re-creating the same
 name right after a destroy can conflict until revocation finishes.
+
+### Breaking changes in v1.0.0
+
+`xema_role_assignment` (resource and data source) and `xema_standing_grant` are removed. Both are now an
+`xema_authorization_binding`. Upgrade before `terraform plan` with the new provider, or the plan fails on the old
+resource types.
+
+- **`xema_role_assignment`** moves without destroying the binding (Terraform 1.8 or later, which moves state between
+  resource types): replace the resource block by an `xema_authorization_binding` and add
+  `moved { from = xema_role_assignment.x  to = xema_authorization_binding.x }`. The binding id is kept and no API
+  call is made. A service principal is `principal = { kind = "subject", ref = "service-principal:<id>" }`. See
+  `examples/main.tf`.
+- **`xema_standing_grant`** has no `moved {}` path (its binding has a different id). Take the binding over without
+  revoking it: find its id in the console's bindings list (provenance "grant"), then
+  ```hcl
+  removed {
+    from = xema_standing_grant.x
+    lifecycle {
+      destroy = false
+    }
+  }
+
+  import {
+    to = xema_authorization_binding.x
+    id = "<binding id>"
+  }
+  ```
+  and declare the matching `xema_authorization_binding.x`. Without `removed`, a plan that drops the resource would
+  revoke the grant.
 
 ### Distribution locks are not a provider concern
 

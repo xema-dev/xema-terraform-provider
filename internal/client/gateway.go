@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"net/http"
 	neturl "net/url"
-	"strconv"
 	"strings"
 )
 
@@ -56,89 +55,6 @@ func (c *Client) doService(ctx context.Context, method, service, path string, bo
 		apiErr.Service = service
 	}
 	return err
-}
-
-// StandingGrant is a capability grant as the authorization-api answers it.
-type StandingGrant struct {
-	ID                  string         `json:"id"`
-	OrgID               *string        `json:"orgId"`
-	SubjectKind         string         `json:"subjectKind"`
-	SubjectRef          string         `json:"subjectRef"`
-	Capability          string         `json:"capability"`
-	Environment         string         `json:"environment"`
-	Constraints         map[string]any `json:"constraints"`
-	Where               map[string]any `json:"where"`
-	RequiresApproval    bool           `json:"requiresApproval"`
-	CredentialBindingID *string        `json:"credentialBindingId"`
-	RevokedAt           *string        `json:"revokedAt"`
-}
-
-// grantListPageSize is the largest page the grants list admits.
-const grantListPageSize = 200
-
-// CreateStandingGrant writes a standing grant
-// (POST /bff/org-admin/grants/standing, orgAdmin.grant.createStanding).
-func (c *Client) CreateStandingGrant(ctx context.Context, body map[string]any) (*StandingGrant, error) {
-	var g StandingGrant
-	if err := c.doService(ctx, http.MethodPost, serviceAuthorizationAPI, "/bff/org-admin/grants/standing", body, &g); err != nil {
-		return nil, err
-	}
-	return &g, nil
-}
-
-// GrantFilter narrows the grant list by the list DTO's own filters
-// (subjectKind, subjectRef, capability); an empty field is not sent. UpdateGrantDto
-// cannot change those three, so a filter from state keeps the match on one short
-// page and no row shifts between pages. The environment is not a filter: an
-// administrator can move a grant to another environment (UpdateGrantDto.environment),
-// and a filter on the old one would report a live grant as gone.
-type GrantFilter struct {
-	SubjectKind, SubjectRef, Capability string
-}
-
-func (f GrantFilter) query(limit, offset int) string {
-	q := neturl.Values{}
-	for k, v := range map[string]string{
-		"subjectKind": f.SubjectKind, "subjectRef": f.SubjectRef,
-		"capability": f.Capability,
-	} {
-		if v != "" {
-			q.Set(k, v)
-		}
-	}
-	q.Set("limit", strconv.Itoa(limit))
-	q.Set("offset", strconv.Itoa(offset))
-	return "?" + q.Encode()
-}
-
-// FindGrant lists the org's live grants (GET /bff/org-admin/grants) narrowed by
-// filter and returns the one with id, or nil when there is none or it is revoked.
-func (c *Client) FindGrant(ctx context.Context, id string, filter GrantFilter) (*StandingGrant, error) {
-	for offset := 0; ; {
-		var page []StandingGrant
-		q := filter.query(grantListPageSize, offset)
-		if err := c.doService(ctx, http.MethodGet, serviceAuthorizationAPI, "/bff/org-admin/grants"+q, nil, &page); err != nil {
-			return nil, err
-		}
-		for i := range page {
-			if page[i].ID == id {
-				if page[i].RevokedAt != nil {
-					return nil, nil
-				}
-				return &page[i], nil
-			}
-		}
-		if len(page) < grantListPageSize {
-			return nil, nil
-		}
-		offset += len(page)
-	}
-}
-
-// RevokeGrant revokes a grant (POST /bff/org-admin/grants/:id/revoke,
-// orgAdmin.grant.revoke).
-func (c *Client) RevokeGrant(ctx context.Context, id string) error {
-	return c.doService(ctx, http.MethodPost, serviceAuthorizationAPI, "/bff/org-admin/grants/"+neturl.PathEscape(id)+"/revoke", nil, nil)
 }
 
 // ServiceConsent is the consent right lent to a service principal.

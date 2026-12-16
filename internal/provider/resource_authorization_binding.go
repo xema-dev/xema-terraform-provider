@@ -668,12 +668,10 @@ func (r *authorizationBindingResource) ImportState(ctx context.Context, req reso
 // MoveState moves an xema_role_assignment into this resource (a `moved {}`
 // block), keeping the binding id: no destroy, no gap. A role assignment is a
 // role binding with no capability, where or except.
-func (r *authorizationBindingResource) MoveState(ctx context.Context) []resource.StateMover {
-	source := &roleAssignmentResource{}
-	var sr resource.SchemaResponse
-	source.Schema(ctx, resource.SchemaRequest{}, &sr)
+func (r *authorizationBindingResource) MoveState(_ context.Context) []resource.StateMover {
+	sourceSchema := roleAssignmentStateSchema()
 	return []resource.StateMover{{
-		SourceSchema: &sr.Schema,
+		SourceSchema: &sourceSchema,
 		StateMover: func(ctx context.Context, req resource.MoveStateRequest, resp *resource.MoveStateResponse) {
 			if req.SourceTypeName != "xema_role_assignment" || req.SourceState == nil {
 				return
