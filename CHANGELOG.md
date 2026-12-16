@@ -1,6 +1,11 @@
 # Changelog
 
-## Unreleased
+## v1.0.0
+
+- **Breaking:** `xema_role_assignment` (resource and data source) and `xema_standing_grant` are removed; both are now an `xema_authorization_binding`. This is a major version so `~> 0.14` does not pick it up.
+  - `xema_role_assignment`: add `moved { from = xema_role_assignment.x  to = xema_authorization_binding.x }` and replace the resource block by an `xema_authorization_binding` (a service principal is `principal = { kind = "subject", ref = "service-principal:<id>" }`). The binding id is kept and no API call is made. The `moved {}` between resource types needs Terraform 1.8 or later.
+  - `xema_standing_grant`: no `moved {}` (the binding's id differs from the grant's). Add `removed { from = xema_standing_grant.x  lifecycle { destroy = false } }` so the grant is not revoked, and `import { to = xema_authorization_binding.x  id = "<binding id>" }` with the binding id from the console's bindings list (provenance "grant").
+  - The `api_base_url` setting is now needed only by `xema_installation_binding` and `xema_service_consent`.
 
 - Docs: the provider `endpoint` is the gateway URL `https://api.<installation-domain>/api/control-plane-api` (dev: `https://api.dev.xema.dev/api/control-plane-api`; the provider appends `/control-plane/...` itself), and a pipeline's client-credentials token must request `scope=audience:platform`, else every call is refused with 401. README and `examples/main.tf` updated.
 - `xema_authorization_binding` and `xema_role_assignment` docs and descriptions name a service principal as `service-principal:<id>` (was `service:<id>`, which the server reads back as `service-principal:<id>`, an inconsistent result after apply). A plan warns when `principal = { kind = "subject", ref = "service:<uuid>" }` is configured. Patch.

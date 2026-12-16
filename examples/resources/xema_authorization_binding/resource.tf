@@ -41,7 +41,7 @@ resource "xema_authorization_binding" "billing_reader" {
 # Import a binding that already stands (the id is in the 409 error):
 #   terraform import xema_authorization_binding.reviewers <binding-id>
 #
-# Move an existing xema_role_assignment without destroying it:
+# Move an existing xema_role_assignment without destroying it (Terraform 1.8 or later):
 #   moved {
 #     from = xema_role_assignment.reviewers
 #     to   = xema_authorization_binding.reviewers

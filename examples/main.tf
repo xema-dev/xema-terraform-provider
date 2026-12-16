@@ -161,23 +161,32 @@ variable "pipeline_principal_id" {
   description = "Principal id of the pipeline's service identity."
 }
 
-# The pipeline's service identity holds that role. Apply this with a person's
-# credential (an org admin): assigning roles refuses a service token by design.
-resource "xema_role_assignment" "pipeline_consent_decider" {
+# The pipeline's service identity holds that role. Apply this with a credential
+# that may confer the role (an org admin's). A service principal is a subject
+# with the ref `service-principal:<id>`.
+resource "xema_authorization_binding" "pipeline_consent_decider" {
   definition_id = xema_role.consent_decider.id
   principal = {
-    kind = "service"
-    ref  = var.pipeline_principal_id
+    kind = "subject"
+    ref  = "service-principal:${var.pipeline_principal_id}"
   }
 }
 
 # The pipeline's service identity may install biomes. Same rule as above.
-resource "xema_role_assignment" "pipeline_biome_installer" {
+resource "xema_authorization_binding" "pipeline_biome_installer" {
   definition_id = xema_role.biome_installer.id
   principal = {
-    kind = "service"
-    ref  = var.pipeline_principal_id
+    kind = "subject"
+    ref  = "service-principal:${var.pipeline_principal_id}"
   }
+}
+
+# A configuration that still declares `xema_role_assignment.pipeline_biome_installer`
+# moves its state here without destroying the binding (Terraform 1.8 or later);
+# the binding id is kept. Remove the old resource block, add this one:
+moved {
+  from = xema_role_assignment.pipeline_biome_installer
+  to   = xema_authorization_binding.pipeline_biome_installer
 }
 
 # A pipeline's service principal. The client secret is returned once and is

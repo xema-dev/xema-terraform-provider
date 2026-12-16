@@ -225,7 +225,7 @@ func (r *servicePrincipalResource) Schema(_ context.Context, _ resource.SchemaRe
 			"output. With `authentication = \"federated\"` the principal holds no client secret at all: " +
 			"it acts only through the `xema_federated_credential` resources bound to it, and nothing secret " +
 			"enters state. A pipeline's principal should be given roles that confer no authority: assigning roles " +
-			"needs a person's token, never a service's (see `xema_role_assignment`). " +
+			"needs a person's token, never a service's (see `xema_authorization_binding`). " +
 			"Import with the principal id; an imported principal has a null `client_secret`, so rotate " +
 			"(change `rotation_trigger`) to obtain one. Destroying the principal revokes its credentials.",
 		Attributes: map[string]schema.Attribute{

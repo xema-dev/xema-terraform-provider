@@ -2,7 +2,7 @@
 
 One role definition or one capability bound to one principal in the organization, optionally at a scope and in an
 environment, optionally until a time, optionally conditioned (`where`) and narrowed (`except`). It replaces
-`xema_role_assignment`, which it extends with capability targets, `where` and `except`.
+`xema_role_assignment` (removed in v1.0.0), which it extends with capability targets, `where` and `except`.
 
 ## Authority
 
@@ -150,13 +150,35 @@ condition.
 
 ## Moving from xema_role_assignment
 
-`xema_role_assignment` is deprecated and is removed in the next major provider release, after this move path has
-shipped (XEMA-11966). Move each resource without destroying it; the binding id is kept:
+`xema_role_assignment` is removed in v1.0.0. Move each resource without destroying it (Terraform 1.8 or later); the
+binding id is kept and no API call is made:
 
 ```terraform
 moved {
   from = xema_role_assignment.reviewers
   to   = xema_authorization_binding.reviewers
+}
+```
+
+Replace the old `resource "xema_role_assignment"` block by the `xema_authorization_binding` one in the same change.
+
+## Moving from xema_standing_grant
+
+`xema_standing_grant` is removed in v1.0.0 and has no `moved {}` path: a grant's binding has a different id than the
+grant. Take the binding over without revoking it. Find its id in the console's bindings list (provenance "grant"),
+then:
+
+```terraform
+removed {
+  from = xema_standing_grant.example
+  lifecycle {
+    destroy = false
+  }
+}
+
+import {
+  to = xema_authorization_binding.example
+  id = "<binding id>"
 }
 ```
 
