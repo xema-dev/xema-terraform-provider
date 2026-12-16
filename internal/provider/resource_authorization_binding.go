@@ -672,6 +672,7 @@ func (r *authorizationBindingResource) ImportState(ctx context.Context, req reso
 // Deprecated: compatibility code (the xema_role_assignment mover). It moves state written by the removed
 // xema_role_assignment (provider < v1.0.0) onto bindings through `moved {}`.
 // Provider v2.0.0 deletes it, once every user has applied on v1.x.
+// @deprecated retires in provider v2.0.0.
 func (r *authorizationBindingResource) MoveState(_ context.Context) []resource.StateMover {
 	sourceSchema := roleAssignmentStateSchema()
 	return []resource.StateMover{{

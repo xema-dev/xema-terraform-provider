@@ -26,6 +26,7 @@ type roleAssignmentPrincipalModel struct {
 // Deprecated: compatibility code. It moves state written by the removed
 // xema_role_assignment (provider < v1.0.0) onto bindings through `moved {}`.
 // Provider v2.0.0 deletes it, once every user has applied on v1.x.
+// @deprecated retires in provider v2.0.0.
 type roleAssignmentModel struct {
 	ID             types.String                  `tfsdk:"id"`
 	DefinitionID   types.String                  `tfsdk:"definition_id"`
@@ -41,6 +42,7 @@ type roleAssignmentModel struct {
 // Deprecated: compatibility code. It moves state written by the removed
 // xema_role_assignment (provider < v1.0.0) onto bindings through `moved {}`.
 // Provider v2.0.0 deletes it, once every user has applied on v1.x.
+// @deprecated retires in provider v2.0.0.
 func roleAssignmentStateSchema() schema.Schema {
 	return schema.Schema{
 		Attributes: map[string]schema.Attribute{
