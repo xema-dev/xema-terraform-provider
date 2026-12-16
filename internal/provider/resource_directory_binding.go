@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"sort"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
@@ -29,10 +30,15 @@ var (
 	directoryMemberClaimKinds = []string{"GROUP", "APP_ROLE"}
 	directoryOrgRoles         = []string{"org_owner", "org_admin", "org_member"}
 
+	directoryBiomeRoleAttrTypes = map[string]attr.Type{
+		"biome": types.StringType,
+		"role":  types.StringType,
+	}
 	directorySourceAttrTypes = map[string]attr.Type{
-		"id":       types.StringType,
-		"value":    types.StringType,
-		"org_role": types.StringType,
+		"id":          types.StringType,
+		"value":       types.StringType,
+		"org_role":    types.StringType,
+		"biome_roles": types.SetType{ElemType: types.ObjectType{AttrTypes: directoryBiomeRoleAttrTypes}},
 	}
 	directoryMemberClaimAttrTypes = map[string]attr.Type{
 		"kind":    types.StringType,
@@ -171,6 +177,27 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 									Description: "`org_owner`, `org_admin` or `org_member`: the role this source grants. Absent grants none.",
 									Validators:  []validator.String{stringOneOfValidator{allowed: directoryOrgRoles}},
 								},
+								"biome_roles": schema.SetNestedAttribute{
+									Optional: true,
+									Description: "The biome roles this source grants, each `{ biome, role }`: the named role `<biome>:<role>`. " +
+										"Absent grants none; leave the attribute out rather than setting an empty set. " +
+										"A role no installed biome offers grants nothing until it does.",
+									Validators: []validator.Set{setMinOneValidator{}},
+									NestedObject: schema.NestedAttributeObject{
+										Attributes: map[string]schema.Attribute{
+											"biome": schema.StringAttribute{
+												Required:    true,
+												Description: "The role's biome (its domain), without `:`.",
+												Validators:  []validator.String{stringRefPartValidator{}},
+											},
+											"role": schema.StringAttribute{
+												Required:    true,
+												Description: "The role's name within the biome, without `:`.",
+												Validators:  []validator.String{stringRefPartValidator{}},
+											},
+										},
+									},
+								},
 							},
 						},
 					},
@@ -220,6 +247,9 @@ func (m directoryBindingModel) toSpec() map[string]any {
 			if role, _ := a["org_role"].(types.String); optString(role) != "" {
 				source["orgRole"] = role.ValueString()
 			}
+			if roles := expandBiomeRoles(a["biome_roles"]); len(roles) > 0 {
+				source["biomeRoles"] = roles
+			}
 			sources = append(sources, source)
 		}
 		claim["sources"] = sources
@@ -230,6 +260,56 @@ func (m directoryBindingModel) toSpec() map[string]any {
 		spec["scimCredentialId"] = id
 	}
 	return spec
+}
+
+// expandBiomeRoles turns the biome_roles set into the wire list, sorted so the
+// request is deterministic. A null, unknown or empty set is absent: nil.
+func expandBiomeRoles(v attr.Value) []any {
+	set, ok := v.(types.Set)
+	if !ok || set.IsNull() || set.IsUnknown() {
+		return nil
+	}
+	type pair struct{ biome, role string }
+	pairs := make([]pair, 0, len(set.Elements()))
+	for _, e := range set.Elements() {
+		obj, ok := e.(types.Object)
+		if !ok {
+			continue
+		}
+		b, _ := obj.Attributes()["biome"].(types.String)
+		r, _ := obj.Attributes()["role"].(types.String)
+		pairs = append(pairs, pair{b.ValueString(), r.ValueString()})
+	}
+	sort.Slice(pairs, func(i, j int) bool {
+		if pairs[i].biome != pairs[j].biome {
+			return pairs[i].biome < pairs[j].biome
+		}
+		return pairs[i].role < pairs[j].role
+	})
+	out := make([]any, 0, len(pairs))
+	for _, p := range pairs {
+		out = append(out, map[string]any{"biome": p.biome, "role": p.role})
+	}
+	return out
+}
+
+// flattenBiomeRoles reads the wire biomeRoles back into the set. Absent and
+// empty both read as null, matching a configuration that leaves it out.
+func flattenBiomeRoles(v any) types.Set {
+	elemType := types.ObjectType{AttrTypes: directoryBiomeRoleAttrTypes}
+	raw, _ := v.([]any)
+	if len(raw) == 0 {
+		return types.SetNull(elemType)
+	}
+	elems := make([]attr.Value, 0, len(raw))
+	for _, e := range raw {
+		entry, _ := e.(map[string]any)
+		elems = append(elems, types.ObjectValueMust(directoryBiomeRoleAttrTypes, map[string]attr.Value{
+			"biome": types.StringValue(specString(entry, "biome")),
+			"role":  types.StringValue(specString(entry, "role")),
+		}))
+	}
+	return types.SetValueMust(elemType, elems)
 }
 
 func (m *directoryBindingModel) applyReadback(res *client.Resource) {
@@ -243,9 +323,10 @@ func (m *directoryBindingModel) applyReadback(res *client.Resource) {
 	for _, e := range raw {
 		entry, _ := e.(map[string]any)
 		sources = append(sources, types.ObjectValueMust(directorySourceAttrTypes, map[string]attr.Value{
-			"id":       types.StringValue(specString(entry, "id")),
-			"value":    strOrNull(specString(entry, "value")),
-			"org_role": strOrNull(specString(entry, "orgRole")),
+			"id":          types.StringValue(specString(entry, "id")),
+			"value":       strOrNull(specString(entry, "value")),
+			"org_role":    strOrNull(specString(entry, "orgRole")),
+			"biome_roles": flattenBiomeRoles(entry["biomeRoles"]),
 		}))
 	}
 	m.MemberClaim = types.ObjectValueMust(directoryMemberClaimAttrTypes, map[string]attr.Value{

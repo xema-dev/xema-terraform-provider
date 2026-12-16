@@ -220,7 +220,8 @@ or key-order differences never show as drift.
 > (id is the org id; import with it): `provider_ref`, `application_client_id`, a
 > `member_claim` (`kind` `GROUP` or `APP_ROLE`, and a set of `sources`, at least
 > one: each `{ id, value?, org_role? }`, `org_role` being `org_owner`, `org_admin`
-> or `org_member`; `value` is for `APP_ROLE` only). `sources` is a set, so the order
+> or `org_member`; `value` is for `APP_ROLE` only; `biome_roles` is an optional set
+> of `{ biome, role }`, the biome roles the source grants, needing an identity-api that accepts `biomeRoles`). `sources` is a set, so the order
 > written never drifts against the server's id-sorted answer.
 > Any change updates it in place, and
 > destroying it removes the binding but leaves memberships untouched.

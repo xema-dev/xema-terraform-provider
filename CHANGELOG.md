@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `xema_directory_binding` (resource and data source) gains `member_claim.sources[].biome_roles`, an optional set of `{ biome, role }`: the biome roles a source grants, sent as `biomeRoles` and read back. Absent grants none and sends nothing; an empty set is refused at plan time (it would read back absent). `biome` and `role` must be non-empty and contain no `:` (the server reads `<biome>:<role>` as a named role and judges the rest). Needs the identity-api release that accepts `biomeRoles`: an older server refuses the field, so set it only after that release is live.
 - Deprecation: the `xema_role_assignment` state mover (`moved {}` onto `xema_authorization_binding`) is kept through v1.x and removed in v2.0.0. Apply on v1.x before upgrading to v2.0.0.
 
 ## v1.0.0

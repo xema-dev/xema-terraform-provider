@@ -6,6 +6,7 @@ package provider
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -31,6 +32,30 @@ func (stringNonEmptyValidator) ValidateString(_ context.Context, req validator.S
 	if req.ConfigValue.ValueString() == "" {
 		resp.Diagnostics.AddAttributeError(req.Path, "Empty string",
 			"The value must have at least 1 character; omit the attribute to leave it unset.")
+	}
+}
+
+// stringRefPartValidator refuses, at plan time, a biome or role part that is
+// empty or contains ':' (the two parts are joined as `<biome>:<role>`). The
+// role-name grammar and uniqueness stay with identity-api.
+type stringRefPartValidator struct{}
+
+func (stringRefPartValidator) Description(context.Context) string {
+	return "string must be non-empty and must not contain ':'"
+}
+
+func (v stringRefPartValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (stringRefPartValidator) ValidateString(_ context.Context, req validator.StringRequest, resp *validator.StringResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	got := req.ConfigValue.ValueString()
+	if got == "" || strings.Contains(got, ":") {
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value",
+			fmt.Sprintf("The value must be non-empty and must not contain ':'; got %q.", got))
 	}
 }
 

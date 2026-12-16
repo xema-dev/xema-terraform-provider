@@ -71,6 +71,16 @@ func (d *directoryBindingDataSource) Schema(_ context.Context, _ datasource.Sche
 									Computed:    true,
 									Description: "`org_owner`, `org_admin` or `org_member`; null when the source grants no role.",
 								},
+								"biome_roles": schema.SetNestedAttribute{
+									Computed:    true,
+									Description: "The biome roles the source grants, each `{ biome, role }`; null when it grants none.",
+									NestedObject: schema.NestedAttributeObject{
+										Attributes: map[string]schema.Attribute{
+											"biome": schema.StringAttribute{Computed: true, Description: "The role's biome (its domain)."},
+											"role":  schema.StringAttribute{Computed: true, Description: "The role's name within the biome."},
+										},
+									},
+								},
 							},
 						},
 					},
