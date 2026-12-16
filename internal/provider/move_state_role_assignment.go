@@ -22,6 +22,10 @@ type roleAssignmentPrincipalModel struct {
 
 // roleAssignmentModel is the state of an xema_role_assignment. The id is the
 // binding id, which xema_authorization_binding keeps.
+//
+// Deprecated: compatibility code. It moves state written by the removed
+// xema_role_assignment (provider < v1.0.0) onto bindings through `moved {}`.
+// Provider v2.0.0 deletes it, once every user has applied on v1.x.
 type roleAssignmentModel struct {
 	ID             types.String                  `tfsdk:"id"`
 	DefinitionID   types.String                  `tfsdk:"definition_id"`
@@ -33,6 +37,10 @@ type roleAssignmentModel struct {
 
 // roleAssignmentStateSchema is the schema the state of an xema_role_assignment
 // was written with: the attribute names and types decode it.
+//
+// Deprecated: compatibility code. It moves state written by the removed
+// xema_role_assignment (provider < v1.0.0) onto bindings through `moved {}`.
+// Provider v2.0.0 deletes it, once every user has applied on v1.x.
 func roleAssignmentStateSchema() schema.Schema {
 	return schema.Schema{
 		Attributes: map[string]schema.Attribute{

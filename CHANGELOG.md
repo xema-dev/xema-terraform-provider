@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Deprecation: the `xema_role_assignment` state mover (`moved {}` onto `xema_authorization_binding`) is kept through v1.x and removed in v2.0.0. Apply on v1.x before upgrading to v2.0.0.
+
 ## v1.0.0
 
 - **Breaking:** `xema_role_assignment` (resource and data source) and `xema_standing_grant` are removed; both are now an `xema_authorization_binding`. This is a major version so `~> 0.14` does not pick it up.
