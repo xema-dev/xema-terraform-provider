@@ -158,8 +158,9 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 						NestedObject: schema.NestedAttributeObject{
 							Attributes: map[string]schema.Attribute{
 								"id": schema.StringAttribute{
-									Required:    true,
-									Description: "The source id. For a `GROUP` claim: the group's object id.",
+									Optional: true,
+									Description: "The source id. For a `GROUP` claim: the group's object id (required). For an `APP_ROLE` claim: the app role's id, optional; absent keys the role by its `value` alone, which needs an identity-api that accepts an app role without an id. " +
+										"identity-api answers a value-only role with its value as the id, and the provider reads that back as absent, so it never drifts.",
 								},
 								"value": schema.StringAttribute{
 									Optional:    true,
@@ -213,7 +214,10 @@ func (m directoryBindingModel) toSpec() map[string]any {
 			}
 			a := obj.Attributes()
 			id, _ := a["id"].(types.String)
-			source := map[string]any{"id": id.ValueString()}
+			source := map[string]any{}
+			if optString(id) != "" {
+				source["id"] = id.ValueString()
+			}
 			if value, _ := a["value"].(types.String); optString(value) != "" {
 				source["value"] = value.ValueString()
 			}
@@ -242,8 +246,13 @@ func (m *directoryBindingModel) applyReadback(res *client.Resource) {
 	sources := make([]attr.Value, 0, len(raw))
 	for _, e := range raw {
 		entry, _ := e.(map[string]any)
+		id := specString(entry, "id")
+		// A value-only app role comes back with its value as its id: read it as absent.
+		if specString(claim, "kind") == "APP_ROLE" && id == specString(entry, "value") {
+			id = ""
+		}
 		sources = append(sources, types.ObjectValueMust(directorySourceAttrTypes, map[string]attr.Value{
-			"id":       types.StringValue(specString(entry, "id")),
+			"id":       strOrNull(id),
 			"value":    strOrNull(specString(entry, "value")),
 			"org_role": strOrNull(specString(entry, "orgRole")),
 		}))

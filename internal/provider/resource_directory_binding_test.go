@@ -44,7 +44,18 @@ func fakeDirectoryBindingControlPlane(t *testing.T) *directoryBindingServer {
 		}
 		claim, _ := fake.sent["memberClaim"].(map[string]any)
 		sources, _ := claim["sources"].([]any)
-		sorted := append([]any{}, sources...)
+		sorted := make([]any, 0, len(sources))
+		for _, e := range sources {
+			entry := map[string]any{}
+			for k, v := range e.(map[string]any) {
+				entry[k] = v
+			}
+			// identity-api keys an app role sent without an id by its value.
+			if _, ok := entry["id"]; !ok {
+				entry["id"] = entry["value"]
+			}
+			sorted = append(sorted, entry)
+		}
 		sort.Slice(sorted, func(i, j int) bool {
 			return sorted[i].(map[string]any)["id"].(string) < sorted[j].(map[string]any)["id"].(string)
 		})
@@ -315,6 +326,8 @@ func TestDirectoryBindingMemberClaimRefusals(t *testing.T) {
 		{"unknown value is skipped", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1"), "value": unknown}, map[string]types.String{"id": s("r2")}), ""},
 		{"unknown role is skipped", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": unknown}, map[string]types.String{"id": s("g2"), "org_role": null}), ""},
 		{"valid group", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2"), "org_role": s("org_member")}), ""},
+		{"value-only app role", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": null, "value": s("Admin")}), ""},
+		{"group without id", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": null}), "object id"},
 		{"valid app role", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1"), "value": s("Admin")}), ""},
 	}
 	for _, c := range cases {
@@ -356,20 +369,21 @@ func TestDirectoryBindingEmptyStringsAreRefused(t *testing.T) {
 	}
 }
 
-// An APP_ROLE source sends its value and reads it back unchanged: no diff.
-func TestDirectoryBindingAppRoleRoundTrip(t *testing.T) {
+// appRoleRoundTrip creates a one-source APP_ROLE binding, checks the source sent, and reads it back: no diff.
+func appRoleRoundTrip(t *testing.T, id tftypes.Value, wantID any) {
+	t.Helper()
 	fake := fakeDirectoryBindingControlPlane(t)
 	ctx := context.Background()
 	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
 	var sr resource.SchemaResponse
 	r.Schema(ctx, resource.SchemaRequest{}, &sr)
+	str := func(v string) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
 	obj, planRaw := directoryBindingPlan(t, sr.Schema, "")
 
 	claimType := obj.AttributeTypes["member_claim"].(tftypes.Object)
 	sourcesType := claimType.AttributeTypes["sources"].(tftypes.Set)
-	str := func(v string) tftypes.Value { return tftypes.NewValue(tftypes.String, v) }
 	source := tftypes.NewValue(sourcesType.ElementType, map[string]tftypes.Value{
-		"id": str("role-1"), "value": str("Admin"), "org_role": tftypes.NewValue(tftypes.String, nil),
+		"id": id, "value": str("Admin"), "org_role": tftypes.NewValue(tftypes.String, nil),
 	})
 	var planVals map[string]tftypes.Value
 	if err := planRaw.As(&planVals); err != nil {
@@ -391,6 +405,13 @@ func TestDirectoryBindingAppRoleRoundTrip(t *testing.T) {
 	if len(sent) != 1 || sent[0].(map[string]any)["value"] != "Admin" {
 		t.Fatalf("the APP_ROLE value must be sent: %#v", claim)
 	}
+	gotID, hasID := sent[0].(map[string]any)["id"]
+	if wantID == nil && hasID {
+		t.Fatalf("an unset id must be omitted from the request, got %#v", gotID)
+	}
+	if wantID != nil && gotID != wantID {
+		t.Fatalf("the id must be sent as set: %#v", sent[0])
+	}
 
 	readResp := resource.ReadResponse{State: createResp.State}
 	r.Read(ctx, resource.ReadRequest{State: createResp.State}, &readResp)
@@ -407,4 +428,15 @@ func TestDirectoryBindingAppRoleRoundTrip(t *testing.T) {
 	if !got.MemberClaim.Equal(planned.MemberClaim) {
 		t.Errorf("member_claim drifted after read-back:\nplanned %v\nread    %v", planned.MemberClaim, got.MemberClaim)
 	}
+}
+
+// An APP_ROLE source with an id and a value sends both and reads them back unchanged.
+func TestDirectoryBindingAppRoleRoundTrip(t *testing.T) {
+	appRoleRoundTrip(t, tftypes.NewValue(tftypes.String, "role-1"), "role-1")
+}
+
+// A value-only APP_ROLE source omits the id from the request and reads back
+// (the server answers its value as the id) without drift.
+func TestDirectoryBindingValueOnlyAppRoleRoundTrip(t *testing.T) {
+	appRoleRoundTrip(t, tftypes.NewValue(tftypes.String, nil), nil)
 }
