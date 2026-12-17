@@ -83,8 +83,8 @@ func NewAuthorizationBindingResource() resource.Resource {
 }
 
 type authorizationBindingPrincipalModel struct {
-	Kind types.String `tfsdk:"kind"`
-	Ref  types.String `tfsdk:"ref"`
+	Kind types.String      `tfsdk:"kind"`
+	Ref  principalRefValue `tfsdk:"ref"`
 }
 
 // authorizationBindingModel mirrors the authorization-binding kind spec. The
@@ -168,7 +168,8 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 					},
 					"ref": schema.StringAttribute{
 						Required:    true,
-						Description: "The principal's id.",
+						CustomType:  principalRefType{},
+						Description: "The principal's id. `service:<uuid>` and `service-principal:<uuid>` name the same service principal and are one value.",
 					},
 				},
 			},
@@ -232,7 +233,8 @@ func (r *authorizationBindingResource) Configure(_ context.Context, req resource
 // its one target ref, the principal kind, `where` as an object and the
 // `except` cap. The door stays the judge of everything else.
 func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse) {
-	var targetKind, principalKind, principalRef types.String
+	var targetKind, principalKind types.String
+	var principalRef principalRefValue
 	var where jsontypes.Normalized
 	var except types.Set
 	targets := map[string]types.String{}
@@ -283,7 +285,7 @@ func (r *authorizationBindingResource) ValidateConfig(ctx context.Context, req r
 	}
 	if known(principalKind) && principalKind.ValueString() == "subject" && known(principalRef) && workloadServiceUUIDRef.MatchString(principalRef.ValueString()) {
 		resp.Diagnostics.AddAttributeWarning(path.Root("principal").AtName("ref"), "Service principal ref is not stored as written",
-			"a service principal is named service-principal:<id>; service:<id> is read back as service-principal:<id> and the binding is replaced on every plan.")
+			"the spelling service:<id> is deprecated; a service principal is named service-principal:<id>. The door stores service-principal:<id> and both spellings are one value, so renaming the ref is in place: no diff and no replacement.")
 	}
 	if known(where) {
 		if _, err := whereObject(where); err != nil {
@@ -467,7 +469,7 @@ func (m *authorizationBindingModel) applyReadback(spec, status map[string]any) {
 	principal, _ := spec["principal"].(map[string]any)
 	m.Principal = &authorizationBindingPrincipalModel{
 		Kind: types.StringValue(specString(principal, "kind")),
-		Ref:  types.StringValue(specString(principal, "ref")),
+		Ref:  newPrincipalRef(specString(principal, "ref")),
 	}
 	m.ScopeRef = types.StringValue(specString(spec, "scopeRef"))
 	m.EnvironmentRef = strOrNull(specString(spec, "environmentRef"))
@@ -702,7 +704,7 @@ func (r *authorizationBindingResource) MoveState(_ context.Context) []resource.S
 				ResolutionState: types.StringNull(),
 			}
 			if old.Principal != nil {
-				moved.Principal = &authorizationBindingPrincipalModel{Kind: old.Principal.Kind, Ref: old.Principal.Ref}
+				moved.Principal = &authorizationBindingPrincipalModel{Kind: old.Principal.Kind, Ref: newPrincipalRef(old.Principal.Ref.ValueString())}
 			}
 			resp.Diagnostics.Append(resp.TargetState.Set(ctx, &moved)...)
 		},

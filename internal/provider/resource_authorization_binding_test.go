@@ -141,7 +141,7 @@ func bindingPlan(principalRef, where, until string) authorizationBindingModel {
 		DefinitionID:    types.StringValue("ckrole1"),
 		Capability:      types.StringNull(),
 		RoleName:        types.StringNull(),
-		Principal:       &authorizationBindingPrincipalModel{Kind: types.StringValue("team"), Ref: types.StringValue(principalRef)},
+		Principal:       &authorizationBindingPrincipalModel{Kind: types.StringValue("team"), Ref: newPrincipalRef(principalRef)},
 		ScopeRef:        types.StringUnknown(),
 		EnvironmentRef:  types.StringNull(),
 		Until:           strOrNull(until),
@@ -809,8 +809,11 @@ func TestAuthorizationBindingValidateConfigWarnsOnServiceRef(t *testing.T) {
 			if got := resp.Diagnostics.WarningsCount() == 1; got != c.wantWarn {
 				t.Errorf("warnings = %v, want warning %v", resp.Diagnostics, c.wantWarn)
 			}
-			if c.wantWarn && !strings.Contains(resp.Diagnostics.Warnings()[0].Detail(), "service-principal:<id>") {
-				t.Errorf("warning does not name the stored form: %v", resp.Diagnostics)
+			if c.wantWarn {
+				detail := resp.Diagnostics.Warnings()[0].Detail()
+				if !strings.Contains(detail, "service-principal:<id>") || !strings.Contains(detail, "deprecated") || !strings.Contains(detail, "no replacement") || strings.Contains(detail, "replaced on every plan") {
+					t.Errorf("warning must name the stored form, say the spelling is deprecated and the rename is in place: %v", resp.Diagnostics)
+				}
 			}
 		})
 	}
