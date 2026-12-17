@@ -202,7 +202,7 @@ func TestServicePrincipalCreateStoresTheOneTimeSecret(t *testing.T) {
 	if resp.Diagnostics.HasError() {
 		t.Fatalf("create: %v", resp.Diagnostics)
 	}
-	if fake.sent["name"] != "ci" || fake.sent["displayName"] != "CI" || len(fake.sent) != 2 {
+	if fake.sent["name"] != "ci" || fake.sent["displayName"] != "CI" || fake.sent["authentication"] != "client_secret" || len(fake.sent) != 3 {
 		t.Errorf("spec = %#v", fake.sent)
 	}
 	got := readSP(t, resp.State)
