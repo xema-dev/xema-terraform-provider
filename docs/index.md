@@ -13,6 +13,16 @@ names the variables.
 | ---- | ------ | ------- |
 | Static token | `token` / `XEMA_TOKEN` | None: the token expires. |
 | client_credentials | `client_id` / `XEMA_CLIENT_ID`, `client_secret` / `XEMA_CLIENT_SECRET` (sensitive), `token_endpoint` / `XEMA_TOKEN_ENDPOINT` | A new service token (scope `audience:platform`) is minted before the current one expires, on every request. |
+| Federated | `service_principal_id` / `XEMA_SERVICE_PRINCIPAL_ID`, `realm` / `XEMA_REALM`, `oidc_audience` / `XEMA_OIDC_AUDIENCE`, and `api_base_url` / `XEMA_API_BASE_URL` | The CI platform's OIDC token is exchanged at identity-api for a 15-minute service token; a fresh OIDC token is exchanged before it expires. No secret is stored. |
+
+### Federated assertion sources
+
+The OIDC token comes from, in order: GitHub Actions (`ACTIONS_ID_TOKEN_REQUEST_URL` and
+`ACTIONS_ID_TOKEN_REQUEST_TOKEN`, present when the job has `permissions: id-token: write`; the
+token is requested for `oidc_audience`), then the file named by `XEMA_OIDC_TOKEN_FILE`, read again
+on every exchange. A refusal is `400 invalid_grant`: the principal's `xema_federated_credential`
+(issuer, subject, audience, pinned claims) does not match the token, or the realm does not declare
+the issuer for that audience.
 
 ```hcl
 provider "xema" {

@@ -52,7 +52,11 @@ type providerModel struct {
 	ClientID      types.String `tfsdk:"client_id"`
 	ClientSecret  types.String `tfsdk:"client_secret"`
 	TokenEndpoint types.String `tfsdk:"token_endpoint"`
-	APIBaseURL    types.String `tfsdk:"api_base_url"`
+
+	ServicePrincipalID types.String `tfsdk:"service_principal_id"`
+	Realm              types.String `tfsdk:"realm"`
+	OIDCAudience       types.String `tfsdk:"oidc_audience"`
+	APIBaseURL         types.String `tfsdk:"api_base_url"`
 }
 
 func (p *xemaProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -67,7 +71,10 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 			"none, a partial set or several is a configuration error: " +
 			"(1) a static bearer: `token` / XEMA_TOKEN; " +
 			"(2) client_credentials: `client_id` / XEMA_CLIENT_ID, `client_secret` / XEMA_CLIENT_SECRET and `token_endpoint` / XEMA_TOKEN_ENDPOINT, " +
-			"which mints a service token with scope `audience:platform` and mints a new one before it expires, so a long apply never outlives its credential.",
+			"which mints a service token with scope `audience:platform` and mints a new one before it expires, so a long apply never outlives its credential; " +
+			"(3) federated, with no stored secret: `service_principal_id` / XEMA_SERVICE_PRINCIPAL_ID, `realm` / XEMA_REALM and `oidc_audience` / XEMA_OIDC_AUDIENCE, " +
+			"which exchanges the CI platform's OIDC token (GitHub Actions with `permissions: id-token: write`, or a file named by XEMA_OIDC_TOKEN_FILE) " +
+			"at identity-api through `api_base_url` for a service token, and exchanges a fresh OIDC token before it expires.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional:    true,
@@ -99,6 +106,18 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 				Sensitive:   true,
 				Description: "client_credentials mode: the service principal's client secret. May also be set via the XEMA_CLIENT_SECRET environment variable.",
 			},
+			"service_principal_id": schema.StringAttribute{
+				Optional:    true,
+				Description: "federated mode: the id of the federated service principal the pipeline acts as. May also be set via the XEMA_SERVICE_PRINCIPAL_ID environment variable.",
+			},
+			"realm": schema.StringAttribute{
+				Optional:    true,
+				Description: "federated mode: the realm that declares the CI platform as a trusted OIDC issuer. May also be set via the XEMA_REALM environment variable.",
+			},
+			"oidc_audience": schema.StringAttribute{
+				Optional:    true,
+				Description: "federated mode: the audience the realm declares for the CI issuer, requested for the OIDC token. May also be set via the XEMA_OIDC_AUDIENCE environment variable.",
+			},
 			"token_endpoint": schema.StringAttribute{
 				Optional:    true,
 				Description: "client_credentials mode: the OAuth token endpoint the client id and secret are exchanged at. May also be set via the XEMA_TOKEN_ENDPOINT environment variable.",
@@ -125,6 +144,10 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		clientID:      resolve(cfg.ClientID, envClientID),
 		clientSecret:  resolve(cfg.ClientSecret, envClientSecret),
 		tokenEndpoint: resolve(cfg.TokenEndpoint, envTokenEndpoint),
+
+		servicePrincipalID: resolve(cfg.ServicePrincipalID, envServicePrincipalID),
+		realm:              resolve(cfg.Realm, envRealm),
+		oidcAudience:       resolve(cfg.OIDCAudience, envOIDCAudience),
 	}
 
 	if endpoint == "" {
@@ -149,10 +172,16 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 	} else {
 		c = client.New(endpoint, org, auth.token, nil)
 	}
-	if tokens := auth.tokenSource(mode); tokens != nil {
+	apiBaseURL := resolve(cfg.APIBaseURL, envAPIBaseURL)
+	tokens, err := auth.tokenSource(mode, apiBaseURL, os.Getenv)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid provider credentials", err.Error())
+		return
+	}
+	if tokens != nil {
 		c.WithTokenSource(tokens)
 	}
-	c.WithAPIBaseURL(resolve(cfg.APIBaseURL, envAPIBaseURL))
+	c.WithAPIBaseURL(apiBaseURL)
 	resp.DataSourceData = c
 	resp.ResourceData = c
 }

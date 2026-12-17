@@ -21,6 +21,9 @@ fallback.
 | `client_id` | `XEMA_CLIENT_ID` | client_credentials mode: the service principal's client id. |
 | `client_secret` | `XEMA_CLIENT_SECRET` | client_credentials mode: its client secret (sensitive). |
 | `token_endpoint` | `XEMA_TOKEN_ENDPOINT` | client_credentials mode: the OAuth token endpoint. |
+| `service_principal_id` | `XEMA_SERVICE_PRINCIPAL_ID` | federated mode: the federated service principal the pipeline acts as. |
+| `realm` | `XEMA_REALM` | federated mode: the realm that declares the CI issuer. |
+| `oidc_audience` | `XEMA_OIDC_AUDIENCE` | federated mode: the audience the realm declares for the CI issuer. |
 
 ### Authentication modes
 
@@ -31,6 +34,15 @@ set or several modes is a configuration error that names the variables.
 - **client_credentials**: `client_id`, `client_secret`, `token_endpoint` (or their `XEMA_*`
   variables). The provider mints a service token with scope `audience:platform` and
   mints a new one before it expires, so an apply longer than the token's lifetime keeps working.
+- **Federated** (no stored secret): `service_principal_id`, `realm`, `oidc_audience` (or their
+  `XEMA_*` variables) and `api_base_url`. The provider takes the CI platform's OIDC token for
+  `oidc_audience`, from GitHub Actions (`ACTIONS_ID_TOKEN_REQUEST_URL` and
+  `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, set for a job with `permissions: id-token: write`) or, if those
+  are absent, from the file named by `XEMA_OIDC_TOKEN_FILE`. It exchanges the token at identity-api
+  (`<api_base_url>/identity-api/service-principal-federation/token`) for a 15-minute service token,
+  and exchanges a fresh OIDC token before that one expires. A refusal (`400 invalid_grant`) means
+  the principal's `xema_federated_credential` (issuer, subject, audience, pinned claims) does not
+  match the token, or the realm does not declare the issuer for that audience.
 
 ```hcl
 terraform {
