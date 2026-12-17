@@ -543,10 +543,7 @@ func (c *Client) DeleteInstallationOrg(ctx context.Context, id string) error {
 // IsNotFound reports whether err is an APIError with a 404 status.
 func IsNotFound(err error) bool {
 	var apiErr *APIError
-	if e, ok := err.(*APIError); ok {
-		apiErr = e
-	}
-	return apiErr != nil && apiErr.Status == http.StatusNotFound
+	return errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound
 }
 
 // AsAPIError returns the control-plane error carrying code, or nil when err is

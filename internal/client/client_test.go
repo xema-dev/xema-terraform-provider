@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -486,5 +487,48 @@ func TestSynchronousCreateDoesNotOptIn(t *testing.T) {
 	defer a.mu.Unlock()
 	if a.prefers[0] != "" || a.keys[0] != "" {
 		t.Errorf("a synchronous Create must not opt in: prefer %q key %q", a.prefers[0], a.keys[0])
+	}
+}
+
+// A delete the control plane answers 204 (its documented answer), 200 with no
+// body, or 200 with an envelope is a success; a 404 is the resource already
+// gone, which IsNotFound reports so every resource's Delete treats it as done.
+func TestDeleteSucceedsOnEmptyAndEnvelopeAnswers(t *testing.T) {
+	cases := map[string]func(w http.ResponseWriter){
+		"204 no body":   func(w http.ResponseWriter) { w.WriteHeader(http.StatusNoContent) },
+		"200 no body":   func(w http.ResponseWriter) { w.WriteHeader(http.StatusOK) },
+		"200 data null": func(w http.ResponseWriter) { _, _ = w.Write([]byte(`{"data":null}`)) },
+	}
+	for name, answer := range cases {
+		t.Run(name, func(t *testing.T) {
+			var gotMethod, gotPath string
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				gotMethod, gotPath = r.Method, r.URL.Path
+				answer(w)
+			}))
+			defer srv.Close()
+			c := New(srv.URL, "org-123", "tok", srv.Client())
+			if err := c.Delete(context.Background(), "team", "t-1"); err != nil {
+				t.Fatalf("delete: %v", err)
+			}
+			if gotMethod != http.MethodDelete || gotPath != "/control-plane/resources/team/t-1" {
+				t.Errorf("request = %s %s", gotMethod, gotPath)
+			}
+		})
+	}
+}
+
+func TestDeleteNotFoundIsReportedAsNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "org-123", "tok", srv.Client())
+	err := c.Delete(context.Background(), "team", "t-1")
+	if !IsNotFound(err) {
+		t.Fatalf("err = %v, want a not-found", err)
+	}
+	if !IsNotFound(fmt.Errorf("wrapped: %w", err)) {
+		t.Errorf("a wrapped 404 must still be a not-found")
 	}
 }
