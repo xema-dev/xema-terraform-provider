@@ -57,12 +57,22 @@ var ErrFederationRefused = errors.New("identity-api refused the CI token (400 in
 	"principal's federated credential matches the token's issuer, subject, audience and pinned claims, that the realm " +
 	"declares the CI issuer for the audience in use, and that the token is fresh")
 
+// ErrFederationTemporary is identity-api's 503 ATTESTATION_KEYS_UNAVAILABLE: the
+// CI issuer's key set could not be read, so the assertion was not judged. It is
+// retryable; the source keeps serving a still-valid token and tries again on
+// the next request.
+var ErrFederationTemporary = errors.New("identity-api could not read the CI issuer's keys (503 ATTESTATION_KEYS_UNAVAILABLE): " +
+	"a temporary condition, retry shortly")
+
 // NewFederatedSource returns a token source that exchanges a fresh CI assertion
 // at identity-api for a service token, and exchanges again before it expires.
 // httpClient is used for the exchange; nil uses a client with a bounded timeout.
 func NewFederatedSource(cfg FederationConfig, httpClient *http.Client) (oauth2.TokenSource, error) {
 	if cfg.APIBaseURL == "" {
 		return nil, ErrAPIBaseURLMissing
+	}
+	if err := requireHTTPS("api_base_url", cfg.APIBaseURL); err != nil {
+		return nil, err
 	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: tokenRequestTimeout}
@@ -74,7 +84,7 @@ func NewFederatedSource(cfg FederationConfig, httpClient *http.Client) (oauth2.T
 		assertions:  cfg.Assertions,
 		http:        httpClient,
 	}
-	return oauth2.ReuseTokenSourceWithExpiry(nil, exchange, federationRenewMargin), nil
+	return &cachedSource{fetch: exchange.token, margin: federationRenewMargin}, nil
 }
 
 type federatedExchange struct {
@@ -85,11 +95,13 @@ type federatedExchange struct {
 	http        *http.Client
 }
 
-// Token fetches a new assertion and exchanges it. It is called only when the
-// cached service token is gone or within the renewal margin; it is never
-// cancelled with the provider's configure call, as it outlives it.
-func (e *federatedExchange) Token() (*oauth2.Token, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 2*tokenRequestTimeout)
+// token fetches a new assertion and exchanges it, under the request's context.
+// It is called only when the cached service token is gone or within the
+// renewal margin. The assertion is fetched fresh on every exchange. The
+// timeout bounds the two external calls (assertion, exchange) when the
+// caller's context has no deadline.
+func (e *federatedExchange) token(parent context.Context) (*oauth2.Token, error) {
+	ctx, cancel := context.WithTimeout(parent, 2*tokenRequestTimeout)
 	defer cancel()
 
 	assertion, err := e.assertions.Assertion(ctx)
@@ -116,6 +128,8 @@ func (e *federatedExchange) Token() (*oauth2.Token, error) {
 		return nil, fmt.Errorf("read the federation answer: %w", err)
 	}
 	switch {
+	case resp.StatusCode == http.StatusServiceUnavailable && bytes.Contains(raw, []byte("ATTESTATION_KEYS_UNAVAILABLE")):
+		return nil, ErrFederationTemporary
 	case resp.StatusCode == http.StatusBadRequest:
 		return nil, ErrFederationRefused
 	case resp.StatusCode != http.StatusOK:

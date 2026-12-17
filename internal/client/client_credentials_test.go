@@ -10,6 +10,9 @@ import (
 	"net/http/httptest"
 	"sync"
 	"testing"
+	"time"
+
+	"golang.org/x/oauth2"
 )
 
 // tokenServer is an OAuth token endpoint that counts mints and numbers each
@@ -52,7 +55,7 @@ func (ts *tokenServer) count() int {
 
 func TestClientCredentialsSourceRequestsPlatformScope(t *testing.T) {
 	ts := newTokenServer(t, 3600)
-	src := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
 
 	tok, err := src.Token()
 	if err != nil {
@@ -68,7 +71,7 @@ func TestClientCredentialsSourceRequestsPlatformScope(t *testing.T) {
 
 func TestClientCredentialsSourceReusesALiveToken(t *testing.T) {
 	ts := newTokenServer(t, 3600)
-	src := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
 
 	for range 3 {
 		if _, err := src.Token(); err != nil {
@@ -82,7 +85,7 @@ func TestClientCredentialsSourceReusesALiveToken(t *testing.T) {
 
 func TestClientCredentialsSourceReMintsAfterExpiry(t *testing.T) {
 	ts := newTokenServer(t, 1)
-	src := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
 
 	first, err := src.Token()
 	if err != nil {
@@ -109,7 +112,7 @@ func TestClientInjectsAFreshBearerOnEveryRequest(t *testing.T) {
 	}))
 	defer api.Close()
 
-	src := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: ts.URL}, nil)
 	c := New(api.URL, "org-1", "", api.Client()).WithTokenSource(src)
 	for range 2 {
 		if _, err := c.Create(context.Background(), "project", map[string]any{"name": "demo"}); err != nil {
@@ -131,9 +134,70 @@ func TestClientSurfacesATokenMintFailure(t *testing.T) {
 	}))
 	defer api.Close()
 
-	src := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: bad.URL}, nil)
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: bad.URL}, nil)
 	c := New(api.URL, "org-1", "", api.Client()).WithTokenSource(src)
 	if _, err := c.Create(context.Background(), "project", map[string]any{}); err == nil {
 		t.Fatal("expected the token failure to be returned")
+	}
+}
+
+func mustClientCredentialsSource(t *testing.T, cfg ClientCredentialsConfig, httpClient *http.Client) oauth2.TokenSource {
+	t.Helper()
+	src, err := NewClientCredentialsSource(cfg, httpClient)
+	if err != nil {
+		t.Fatalf("source: %v", err)
+	}
+	return src
+}
+
+func TestClientCredentialsSourceRefusesANonHTTPSEndpoint(t *testing.T) {
+	for _, endpoint := range []string{"http://idp.example/token", "ftp://idp.example/token", "idp.example/token", "http://127.0.0.1.evil.example/token"} {
+		if _, err := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: endpoint}, nil); err == nil {
+			t.Errorf("endpoint %q accepted, want a refusal", endpoint)
+		}
+	}
+	for _, endpoint := range []string{"https://idp.example/token", "http://localhost:8080/token", "http://127.0.0.1:1/token", "http://[::1]:1/token"} {
+		if _, err := NewClientCredentialsSource(ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: endpoint}, nil); err != nil {
+			t.Errorf("endpoint %q refused: %v", endpoint, err)
+		}
+	}
+}
+
+func TestClientCredentialsSourceAcceptsATLSEndpoint(t *testing.T) {
+	var hits int
+	tls := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"t","token_type":"Bearer","expires_in":900}`))
+	}))
+	defer tls.Close()
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: tls.URL}, tls.Client())
+	if tok, err := src.Token(); err != nil || tok.AccessToken != "t" || hits != 1 {
+		t.Errorf("token = %v, err = %v, hits = %d", tok, err, hits)
+	}
+}
+
+func TestClientCredentialsMintFollowsTheRequestContext(t *testing.T) {
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer slow.Close()
+	defer close(release)
+	src := mustClientCredentialsSource(t, ClientCredentialsConfig{ClientID: "cid", ClientSecret: "sec", TokenEndpoint: slow.URL}, nil)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { _, err := src.(ContextTokenSource).TokenContext(ctx); done <- err }()
+	cancel()
+	select {
+	case err := <-done:
+		if err == nil {
+			t.Error("expected the cancelled mint to fail")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the token call ignored the cancelled context")
 	}
 }

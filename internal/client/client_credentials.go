@@ -19,6 +19,10 @@ const PlatformScope = "audience:platform"
 // tokenRequestTimeout bounds one call to a token endpoint, an external service.
 const tokenRequestTimeout = 30 * time.Second
 
+// clientCredentialsRenewMargin mints a new token this long before the current
+// one expires.
+const clientCredentialsRenewMargin = 10 * time.Second
+
 // ClientCredentialsConfig is a service principal's OAuth client and the token
 // endpoint it authenticates at.
 type ClientCredentialsConfig struct {
@@ -29,9 +33,15 @@ type ClientCredentialsConfig struct {
 
 // NewClientCredentialsSource returns a token source that mints a service token
 // with the client_credentials grant and mints a new one before the current one
-// expires, so every request carries a live bearer. httpClient is used for the
-// token endpoint; nil uses a client with a bounded timeout.
-func NewClientCredentialsSource(cfg ClientCredentialsConfig, httpClient *http.Client) oauth2.TokenSource {
+// expires, so every request carries a live bearer. The token endpoint must be
+// https (a loopback host excepted). httpClient is used for the token endpoint;
+// nil uses a client with a bounded timeout. The returned source is a
+// ContextTokenSource: each mint runs under the request's context, so
+// Terraform's cancellation stops it.
+func NewClientCredentialsSource(cfg ClientCredentialsConfig, httpClient *http.Client) (oauth2.TokenSource, error) {
+	if err := requireHTTPS("token_endpoint", cfg.TokenEndpoint); err != nil {
+		return nil, err
+	}
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: tokenRequestTimeout}
 	}
@@ -41,7 +51,10 @@ func NewClientCredentialsSource(cfg ClientCredentialsConfig, httpClient *http.Cl
 		TokenURL:     cfg.TokenEndpoint,
 		Scopes:       []string{PlatformScope},
 	}
-	// The context carries the HTTP client for the whole life of the source; it
-	// is never cancelled, as the source outlives the provider's configure call.
-	return oc.TokenSource(context.WithValue(context.Background(), oauth2.HTTPClient, httpClient))
+	return &cachedSource{
+		margin: clientCredentialsRenewMargin,
+		fetch: func(ctx context.Context) (*oauth2.Token, error) {
+			return oc.Token(context.WithValue(ctx, oauth2.HTTPClient, httpClient))
+		},
+	}, nil
 }

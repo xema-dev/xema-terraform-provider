@@ -132,7 +132,7 @@ func (in authInputs) tokenSource(mode authMode, apiBaseURL string, getenv func(s
 			ClientID:      in.clientID,
 			ClientSecret:  in.clientSecret,
 			TokenEndpoint: in.tokenEndpoint,
-		}, nil), nil
+		}, nil)
 	case authModeFederated:
 		if apiBaseURL == "" {
 			return nil, fmt.Errorf("federated credentials reach identity-api through the gateway: set `api_base_url` / %s", envAPIBaseURL)
