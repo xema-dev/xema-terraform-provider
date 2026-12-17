@@ -328,6 +328,7 @@ func TestDirectoryBindingMemberClaimRefusals(t *testing.T) {
 		{"valid group", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2"), "org_role": s("org_member")}), ""},
 		{"value-only app role", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": null, "value": s("Admin")}), ""},
 		{"group without id", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": null}), "object id"},
+		{"app role id equal to value", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("Admin"), "value": s("Admin")}), "redundant; omit id"},
 		{"valid app role", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1"), "value": s("Admin")}), ""},
 	}
 	for _, c := range cases {

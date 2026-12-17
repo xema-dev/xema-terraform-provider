@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- Behaviour change: `token_endpoint`, `api_base_url` (in federated mode) and the GitHub OIDC request URL (`ACTIONS_ID_TOKEN_REQUEST_URL`) must now be `https`, except loopback hosts (`localhost`, `127.0.0.1`, `::1`). An `http` URL is refused at configure, because the credential sent to it would travel unencrypted.
+- `xema_directory_binding`: an `APP_ROLE` source whose `id` equals its `value` is refused at plan time (`an APP_ROLE id equal to its value is redundant; omit id`), since it was read back as absent and drifted.
+
 - `xema_directory_binding`: an `APP_ROLE` source can be declared by `value` alone, `member_claim.sources[].id` being optional for it (still required for `GROUP`). An unset id is not sent, and the id identity-api answers for a value-only role (its value) is read back as absent, so there is no drift. A value-only role needs identity-api with this change live on the target: an older identity-api refuses a role without an id, so roll out identity-api (readers) before applying (writers).
 
 - Federated mode, with no stored secret: set `service_principal_id`, `realm` and `oidc_audience` (`XEMA_SERVICE_PRINCIPAL_ID`, `XEMA_REALM`, `XEMA_OIDC_AUDIENCE`) and `api_base_url`. The provider takes the CI platform's OIDC token (GitHub Actions `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, else the file named by `XEMA_OIDC_TOKEN_FILE`), exchanges it at identity-api `/service-principal-federation/token` for a service token, and exchanges a fresh one before it expires. It is the third credential mode: exactly one of static token, client_credentials or federated applies.

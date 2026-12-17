@@ -96,6 +96,9 @@ func (memberClaimSourcesValidator) ValidateObject(_ context.Context, req validat
 			refuse(fmt.Sprintf("A GROUP source carries its id in the token and takes no value (source %q).", id))
 		case kind.ValueString() == "APP_ROLE" && s.value.IsNull():
 			refuse(fmt.Sprintf("An APP_ROLE source names the app role's value its token carries (source %q).", id))
+		case kind.ValueString() == "APP_ROLE" && !s.id.IsNull() && s.id.ValueString() == s.value.ValueString():
+			refuse(fmt.Sprintf("an APP_ROLE id equal to its value is redundant; omit id (source %q).", id))
+			claimValue = s.value.ValueString()
 		case kind.ValueString() == "APP_ROLE":
 			claimValue = s.value.ValueString()
 			if s.id.IsNull() {
