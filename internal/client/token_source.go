@@ -67,7 +67,7 @@ func (s *cachedSource) Token() (*oauth2.Token, error) {
 func requireHTTPS(name, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
-		return fmt.Errorf("%s %q is not a valid URL", name, raw)
+		return fmt.Errorf("%s %q is not a valid URL", name, redactURL(raw, u))
 	}
 	if strings.EqualFold(u.Scheme, "https") {
 		return nil
@@ -79,4 +79,19 @@ func requireHTTPS(name, raw string) error {
 		}
 	}
 	return fmt.Errorf("%s must be an https URL (got scheme %q): the credential sent to it would travel unencrypted", name, u.Scheme)
+}
+
+// redactURL returns raw without its userinfo, so a password in a configured
+// URL never reaches an error message. When the URL does not parse it prints
+// nothing of it.
+func redactURL(raw string, u *url.URL) string {
+	if u == nil {
+		return "<unparseable>"
+	}
+	c := *u
+	c.User = nil
+	if c.Host == "" && strings.Contains(raw, "@") {
+		return "<redacted>"
+	}
+	return c.String()
 }
