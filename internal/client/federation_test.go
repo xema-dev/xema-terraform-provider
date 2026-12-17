@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"golang.org/x/oauth2"
 )
@@ -38,6 +39,7 @@ type identityServer struct {
 	requests []federationRequest
 	path     string
 	refuse   bool
+	keysDown bool
 }
 
 func newIdentityServer(t *testing.T, expiresIn int) *identityServer {
@@ -51,8 +53,14 @@ func newIdentityServer(t *testing.T, expiresIn int) *identityServer {
 		is.path = r.URL.Path
 		n := len(is.requests)
 		refuse := is.refuse
+		keysDown := is.keysDown
 		is.mu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
+		if keysDown {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_, _ = w.Write([]byte(`{"error":{"code":"ATTESTATION_KEYS_UNAVAILABLE","message":"retry"}}`))
+			return
+		}
 		if refuse {
 			w.WriteHeader(http.StatusBadRequest)
 			_, _ = w.Write([]byte(`{"error":{"code":"invalid_grant","message":"invalid_grant"}}`))
@@ -196,5 +204,68 @@ func TestFederatedSourceFromGitHubExchangesEndToEnd(t *testing.T) {
 	}
 	if len(is.requests) != 1 || is.requests[0].Assertion != "gh-for-xema-federation" {
 		t.Errorf("exchange = %+v", is.requests)
+	}
+}
+
+func TestFederatedSourceRefusesANonHTTPSGateway(t *testing.T) {
+	if _, err := NewFederatedSource(FederationConfig{APIBaseURL: "http://api.example/api", Assertions: &counterAssertions{}}, nil); err == nil {
+		t.Error("an http gateway was accepted")
+	}
+	if _, err := NewFederatedSource(FederationConfig{APIBaseURL: "https://api.example/api", Assertions: &counterAssertions{}}, nil); err != nil {
+		t.Errorf("https gateway refused: %v", err)
+	}
+}
+
+func TestAssertionSourceRefusesANonHTTPSGitHubURL(t *testing.T) {
+	env := map[string]string{EnvGitHubRequestURL: "http://token.example/oidc", EnvGitHubRequestToken: "rt"}
+	if _, err := AssertionSourceFromEnv(func(k string) string { return env[k] }, "aud", nil); err == nil {
+		t.Error("an http assertion URL was accepted")
+	}
+}
+
+func TestFederatedExchangeFollowsTheRequestContext(t *testing.T) {
+	is := newIdentityServer(t, 900)
+	src := newTestFederatedSource(t, is, &counterAssertions{})
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := src.(ContextTokenSource).TokenContext(ctx); err == nil {
+		t.Error("a cancelled request context still produced a token")
+	}
+	if len(is.requests) != 0 {
+		t.Errorf("the exchange was posted despite the cancelled context: %+v", is.requests)
+	}
+}
+
+func TestFederatedSourceKeepsAValidTokenThroughATemporary503(t *testing.T) {
+	is := newIdentityServer(t, 900)
+	src := newTestFederatedSource(t, is, &counterAssertions{})
+	first, err := src.Token()
+	if err != nil {
+		t.Fatalf("token: %v", err)
+	}
+	// Move the cached token into the renewal margin, still valid.
+	src.(*cachedSource).tok.Expiry = time.Now().Add(30 * time.Second)
+	is.mu.Lock()
+	is.keysDown = true
+	is.mu.Unlock()
+	got, err := src.Token()
+	if err != nil || got.AccessToken != first.AccessToken {
+		t.Fatalf("token = %v, err = %v, want the still-valid token", got, err)
+	}
+	is.mu.Lock()
+	is.keysDown = false
+	is.mu.Unlock()
+	next, err := src.Token()
+	if err != nil || next.AccessToken == first.AccessToken {
+		t.Errorf("next request token = %v, err = %v, want a refreshed token", next, err)
+	}
+}
+
+func TestFederatedSourceSurfacesATemporary503WithoutAValidToken(t *testing.T) {
+	is := newIdentityServer(t, 900)
+	is.keysDown = true
+	src := newTestFederatedSource(t, is, &counterAssertions{})
+	if _, err := src.Token(); !errors.Is(err, ErrFederationTemporary) {
+		t.Errorf("err = %v, want ErrFederationTemporary", err)
 	}
 }

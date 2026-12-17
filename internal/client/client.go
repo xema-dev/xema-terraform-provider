@@ -293,7 +293,12 @@ func (c *Client) send(ctx context.Context, method, url string, headers map[strin
 	if err != nil {
 		return response{}, nil, fmt.Errorf("build request: %w", err)
 	}
-	tok, err := c.tokens.Token()
+	var tok *oauth2.Token
+	if cs, ok := c.tokens.(ContextTokenSource); ok {
+		tok, err = cs.TokenContext(ctx)
+	} else {
+		tok, err = c.tokens.Token()
+	}
 	if err != nil {
 		return response{}, nil, fmt.Errorf("obtain bearer token: %w", err)
 	}
