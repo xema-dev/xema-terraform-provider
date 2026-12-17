@@ -45,10 +45,14 @@ func New(version string) func() provider.Provider {
 
 // providerModel maps the provider configuration block.
 type providerModel struct {
-	Endpoint   types.String `tfsdk:"endpoint"`
-	Org        types.String `tfsdk:"org"`
-	Token      types.String `tfsdk:"token"`
-	APIBaseURL types.String `tfsdk:"api_base_url"`
+	Endpoint types.String `tfsdk:"endpoint"`
+	Org      types.String `tfsdk:"org"`
+	Token    types.String `tfsdk:"token"`
+
+	ClientID      types.String `tfsdk:"client_id"`
+	ClientSecret  types.String `tfsdk:"client_secret"`
+	TokenEndpoint types.String `tfsdk:"token_endpoint"`
+	APIBaseURL    types.String `tfsdk:"api_base_url"`
 }
 
 func (p *xemaProvider) Metadata(_ context.Context, _ provider.MetadataRequest, resp *provider.MetadataResponse) {
@@ -58,7 +62,12 @@ func (p *xemaProvider) Metadata(_ context.Context, _ provider.MetadataRequest, r
 
 func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	resp.Schema = schema.Schema{
-		Description: "Provision Xema platform resources as code through the Xema control-plane-api.",
+		Description: "Provision Xema platform resources as code through the Xema control-plane-api. " +
+			"Authenticate in exactly one way, each by its complete set of inputs (attribute or environment variable); " +
+			"none, a partial set or several is a configuration error: " +
+			"(1) a static bearer: `token` / XEMA_TOKEN; " +
+			"(2) client_credentials: `client_id` / XEMA_CLIENT_ID, `client_secret` / XEMA_CLIENT_SECRET and `token_endpoint` / XEMA_TOKEN_ENDPOINT, " +
+			"which mints a service token with scope `audience:platform` and mints a new one before it expires, so a long apply never outlives its credential.",
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional:    true,
@@ -79,7 +88,20 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 			"token": schema.StringAttribute{
 				Optional:    true,
 				Sensitive:   true,
-				Description: "Bearer token: org-admin with `org` set, platform-admin in operator mode. May also be set via the XEMA_TOKEN environment variable.",
+				Description: "Static bearer token: org-admin with `org` set, platform-admin in operator mode. It expires and is never renewed: use client_credentials for a long run. May also be set via the XEMA_TOKEN environment variable.",
+			},
+			"client_id": schema.StringAttribute{
+				Optional:    true,
+				Description: "client_credentials mode: the service principal's client id. May also be set via the XEMA_CLIENT_ID environment variable.",
+			},
+			"client_secret": schema.StringAttribute{
+				Optional:    true,
+				Sensitive:   true,
+				Description: "client_credentials mode: the service principal's client secret. May also be set via the XEMA_CLIENT_SECRET environment variable.",
+			},
+			"token_endpoint": schema.StringAttribute{
+				Optional:    true,
+				Description: "client_credentials mode: the OAuth token endpoint the client id and secret are exchanged at. May also be set via the XEMA_TOKEN_ENDPOINT environment variable.",
 			},
 		},
 	}
@@ -98,17 +120,21 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 	if !orgPending {
 		org = resolve(cfg.Org, envOrg)
 	}
-	token := resolve(cfg.Token, envToken)
+	auth := authInputs{
+		token:         resolve(cfg.Token, envToken),
+		clientID:      resolve(cfg.ClientID, envClientID),
+		clientSecret:  resolve(cfg.ClientSecret, envClientSecret),
+		tokenEndpoint: resolve(cfg.TokenEndpoint, envTokenEndpoint),
+	}
 
 	if endpoint == "" {
 		resp.Diagnostics.AddAttributeError(pathOf("endpoint"),
 			"Missing control-plane endpoint",
 			"Set the `endpoint` provider attribute or the XEMA_ENDPOINT environment variable.")
 	}
-	if token == "" {
-		resp.Diagnostics.AddAttributeError(pathOf("token"),
-			"Missing bearer token",
-			"Set the `token` provider attribute or the XEMA_TOKEN environment variable.")
+	mode, err := selectAuthMode(auth)
+	if err != nil {
+		resp.Diagnostics.AddError("Invalid provider credentials", err.Error())
 	}
 	if resp.Diagnostics.HasError() {
 		return
@@ -119,9 +145,12 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 	// apply, where it is known.
 	var c *client.Client
 	if orgPending {
-		c = client.NewOrgPending(endpoint, token, nil)
+		c = client.NewOrgPending(endpoint, auth.token, nil)
 	} else {
-		c = client.New(endpoint, org, token, nil)
+		c = client.New(endpoint, org, auth.token, nil)
+	}
+	if tokens := auth.tokenSource(mode); tokens != nil {
+		c.WithTokenSource(tokens)
 	}
 	c.WithAPIBaseURL(resolve(cfg.APIBaseURL, envAPIBaseURL))
 	resp.DataSourceData = c

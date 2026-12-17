@@ -17,7 +17,20 @@ fallback.
 | `endpoint` | `XEMA_ENDPOINT`  | Gateway URL of control-plane-api: `https://api.<installation-domain>/api/control-plane-api` (dev: `https://api.dev.xema.dev/api/control-plane-api`); the provider appends `/control-plane/...` itself. |
 | `org`      | `XEMA_ORG`       | Xema organization id (optional; omit for operator mode). |
 | `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_installation_binding` and `xema_service_consent`; they refuse without it. |
-| `token`    | `XEMA_TOKEN`     | Bearer token (sensitive): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
+| `token`    | `XEMA_TOKEN`     | Static bearer token (sensitive; expires and is never renewed): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
+| `client_id` | `XEMA_CLIENT_ID` | client_credentials mode: the service principal's client id. |
+| `client_secret` | `XEMA_CLIENT_SECRET` | client_credentials mode: its client secret (sensitive). |
+| `token_endpoint` | `XEMA_TOKEN_ENDPOINT` | client_credentials mode: the OAuth token endpoint. |
+
+### Authentication modes
+
+Authenticate in exactly one way, each by its complete set of inputs. None, a partial
+set or several modes is a configuration error that names the variables.
+
+- **Static token**: `token` / `XEMA_TOKEN`. The token is used as is and is never renewed.
+- **client_credentials**: `client_id`, `client_secret`, `token_endpoint` (or their `XEMA_*`
+  variables). The provider mints a service token with scope `audience:platform` and
+  mints a new one before it expires, so an apply longer than the token's lifetime keeps working.
 
 ```hcl
 terraform {

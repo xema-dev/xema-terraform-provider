@@ -51,6 +51,9 @@ func configureProvider(t *testing.T, endpoint string, org tftypes.Value) *fwprov
 	t.Setenv(envEndpoint, "")
 	t.Setenv(envToken, "")
 	t.Setenv(envAPIBaseURL, "")
+	t.Setenv(envClientID, "")
+	t.Setenv(envClientSecret, "")
+	t.Setenv(envTokenEndpoint, "")
 	p := New("test")()
 	ctx := context.Background()
 	var sch fwprovider.SchemaResponse
@@ -62,6 +65,10 @@ func configureProvider(t *testing.T, endpoint string, org tftypes.Value) *fwprov
 			"org":          org,
 			"token":        tftypes.NewValue(tftypes.String, "tok"),
 			"api_base_url": tftypes.NewValue(tftypes.String, apiBase),
+
+			"client_id":      tftypes.NewValue(tftypes.String, nil),
+			"client_secret":  tftypes.NewValue(tftypes.String, nil),
+			"token_endpoint": tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 	resp := &fwprovider.ConfigureResponse{}
