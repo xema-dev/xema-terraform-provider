@@ -648,3 +648,19 @@ func TestServicePrincipalDataSourceReportsTheAudience(t *testing.T) {
 		t.Errorf("audience = %s, want null", got.Audience)
 	}
 }
+
+func TestServicePrincipalSpecAlwaysSendsAuthentication(t *testing.T) {
+	for _, tc := range []struct{ in, want string }{
+		{"", authenticationClientSecret},
+		{authenticationClientSecret, authenticationClientSecret},
+		{authenticationFederated, authenticationFederated},
+	} {
+		m := servicePrincipalModel{Name: types.StringValue("ci"), DisplayName: types.StringValue("CI")}
+		if tc.in != "" {
+			m.Authentication = types.StringValue(tc.in)
+		}
+		if got := m.toSpec()["authentication"]; got != tc.want {
+			t.Fatalf("authentication %q: spec carries %v, want %q", tc.in, got, tc.want)
+		}
+	}
+}
