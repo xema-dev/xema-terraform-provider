@@ -25,6 +25,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
 
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
 )
@@ -158,9 +159,11 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 				PlanModifiers: replace,
 			},
 			"principal": schema.SingleNestedAttribute{
-				Required:      true,
-				Description:   "The principal that holds the binding.",
-				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplace()},
+				Required:    true,
+				Description: "The principal that holds the binding.",
+				PlanModifiers: []planmodifier.Object{objectplanmodifier.RequiresReplaceIf(principalRequiresReplace,
+					"A change of principal kind or of the principal replaces the binding; only the spelling of a service principal ref changes in place.",
+					"A change of principal kind or of the principal replaces the binding; only the spelling of a service principal ref changes in place.")},
 				Attributes: map[string]schema.Attribute{
 					"kind": schema.StringAttribute{
 						Required:    true,
@@ -644,11 +647,38 @@ func roleNameUnresolvedDetail(apiErr *client.APIError) string {
 	return fmt.Sprintf("%s: %s", roleNameUnresolvedCode, text)
 }
 
-// Update is never planned: every attribute requires replacement. It refuses
-// rather than write, as the control-plane kind does.
-func (r *authorizationBindingResource) Update(_ context.Context, _ resource.UpdateRequest, resp *resource.UpdateResponse) {
-	resp.Diagnostics.AddError("Authorization bindings are immutable",
-		"A binding has no field to change; a different target, principal, scope, environment, end, where or except replaces the resource.")
+// principalRequiresReplace replaces the binding when the principal kind or the principal's stored ref changes;
+// the two spellings of one service principal are no change.
+func principalRequiresReplace(ctx context.Context, req planmodifier.ObjectRequest, resp *objectplanmodifier.RequiresReplaceIfFuncResponse) {
+	var plan, state authorizationBindingPrincipalModel
+	if req.PlanValue.IsUnknown() || req.StateValue.IsNull() ||
+		req.PlanValue.As(ctx, &plan, basetypes.ObjectAsOptions{}).HasError() ||
+		req.StateValue.As(ctx, &state, basetypes.ObjectAsOptions{}).HasError() {
+		resp.RequiresReplace = true
+		return
+	}
+	resp.RequiresReplace = !plan.Kind.Equal(state.Kind) ||
+		canonicalPrincipalRef(plan.Ref.ValueString()) != canonicalPrincipalRef(state.Ref.ValueString())
+}
+
+// Update applies the one in-place change a binding has: the spelling of a service principal ref. The door holds
+// the binding under its stored spelling, so no call is made and the planned spelling is kept in state.
+func (r *authorizationBindingResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state authorizationBindingModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if plan.Principal == nil || state.Principal == nil ||
+		!plan.Principal.Kind.Equal(state.Principal.Kind) ||
+		canonicalPrincipalRef(plan.Principal.Ref.ValueString()) != canonicalPrincipalRef(state.Principal.Ref.ValueString()) {
+		resp.Diagnostics.AddError("Authorization bindings are immutable",
+			"A binding has no field to change; a different target, principal, scope, environment, end, where or except replaces the resource.")
+		return
+	}
+	state.Principal = plan.Principal
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
 // Delete ends the binding; one that is already gone is done.

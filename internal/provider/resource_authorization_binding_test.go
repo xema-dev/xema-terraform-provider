@@ -12,9 +12,12 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -503,13 +506,86 @@ func TestAuthorizationBindingMovesFromRoleAssignmentWithNullPrincipal(t *testing
 	}
 }
 
-func TestAuthorizationBindingUpdateIsRefused(t *testing.T) {
-	var resp resource.UpdateResponse
-	(&authorizationBindingResource{}).Update(context.Background(), resource.UpdateRequest{}, &resp)
+func TestAuthorizationBindingUpdateRefusesAnythingButASpellingChange(t *testing.T) {
+	ctx := context.Background()
+	r := &authorizationBindingResource{}
+	sch, obj := bindingSchema(t, r)
+	state := tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
+	if diags := state.Set(ctx, ptr(bindingPlan("team-1", "", ""))); diags.HasError() {
+		t.Fatal(diags)
+	}
+	plan := tfsdk.Plan{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
+	if diags := plan.Set(ctx, ptr(bindingPlan("team-2", "", ""))); diags.HasError() {
+		t.Fatal(diags)
+	}
+	resp := resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, &resp)
 	if !resp.Diagnostics.HasError() {
-		t.Error("a binding has no update")
+		t.Error("a change of principal has no update")
 	}
 }
+
+func TestAuthorizationBindingUpdateOfASpellingOnlyChangeMakesNoCallAndKeepsThePlannedSpelling(t *testing.T) {
+	const id = "0b6f7f3e-5a0c-4a53-9f55-1f0c2f6d9a11"
+	ctx := context.Background()
+	r := &authorizationBindingResource{} // no client: any call would panic
+	sch, obj := bindingSchema(t, r)
+	prior := bindingPlan("service:"+id, "", "")
+	prior.ID = types.StringValue("b1")
+	state := tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
+	if diags := state.Set(ctx, &prior); diags.HasError() {
+		t.Fatal(diags)
+	}
+	planned := bindingPlan("service-principal:"+id, "", "")
+	plan := tfsdk.Plan{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
+	if diags := plan.Set(ctx, &planned); diags.HasError() {
+		t.Fatal(diags)
+	}
+	resp := resource.UpdateResponse{State: state}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: state}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("update: %v", resp.Diagnostics)
+	}
+	var got authorizationBindingModel
+	if diags := resp.State.Get(ctx, &got); diags.HasError() {
+		t.Fatal(diags)
+	}
+	if got.Principal.Ref.ValueString() != "service-principal:"+id || got.ID.ValueString() != "b1" {
+		t.Errorf("state = %+v, want the planned spelling and the prior id", got)
+	}
+}
+
+func TestPrincipalRequiresReplace(t *testing.T) {
+	const id = "0b6f7f3e-5a0c-4a53-9f55-1f0c2f6d9a11"
+	const other = "1c7a8a4f-6b1d-4b64-8a66-2a1d3a7e0b22"
+	principal := func(kind, ref string) types.Object {
+		return types.ObjectValueMust(
+			map[string]attr.Type{"kind": types.StringType, "ref": principalRefType{}},
+			map[string]attr.Value{"kind": types.StringValue(kind), "ref": newPrincipalRef(ref)})
+	}
+	cases := []struct {
+		name        string
+		plan, state types.Object
+		want        bool
+	}{
+		{"spelling only", principal("subject", "service-principal:"+id), principal("subject", "service:"+id), false},
+		{"spelling only, back", principal("subject", "service:"+id), principal("subject", "service-principal:"+id), false},
+		{"another uuid", principal("subject", "service-principal:"+other), principal("subject", "service:"+id), true},
+		{"another kind", principal("team", "service:"+id), principal("subject", "service:"+id), true},
+		{"another ref", principal("team", "team-2"), principal("team", "team-1"), true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var resp objectplanmodifier.RequiresReplaceIfFuncResponse
+			principalRequiresReplace(context.Background(), planmodifier.ObjectRequest{PlanValue: c.plan, StateValue: c.state}, &resp)
+			if resp.RequiresReplace != c.want {
+				t.Errorf("RequiresReplace = %v, want %v", resp.RequiresReplace, c.want)
+			}
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
 
 func TestAuthorizationBindingSchemaReplacesOnEveryUserField(t *testing.T) {
 	sch, _ := bindingSchema(t, &authorizationBindingResource{})
