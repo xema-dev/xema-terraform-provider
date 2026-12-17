@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- The provider authenticates in exactly one mode, each by its complete set of inputs: a static `token` / `XEMA_TOKEN`, or client_credentials with the new `client_id`, `client_secret` (sensitive) and `token_endpoint` attributes (`XEMA_CLIENT_ID`, `XEMA_CLIENT_SECRET`, `XEMA_TOKEN_ENDPOINT`). client_credentials requests scope `audience:platform` and mints a new token before the current one expires, so a long apply no longer outlives its token. No mode, a partial set or several modes is a configuration error naming the variables. A configuration that sets only `token` is unchanged.
+
 - Deprecation: the `xema_role_assignment` state mover (`moved {}` onto `xema_authorization_binding`) is kept through v1.x and removed in v2.0.0. Apply on v1.x before upgrading to v2.0.0.
 
 ## v1.0.0

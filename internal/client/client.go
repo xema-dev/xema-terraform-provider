@@ -48,6 +48,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-log/tflog"
+	"golang.org/x/oauth2"
 )
 
 // orgHeader is the canonical Xema tenant-routing header.
@@ -58,8 +59,10 @@ const orgHeader = "X-Xema-Org-Id"
 type Client struct {
 	endpoint string
 	org      string
-	token    string
-	http     *http.Client
+	// tokens yields the bearer for every request; a re-minting source renews it
+	// before it expires, so a long run never outlives its credential.
+	tokens oauth2.TokenSource
+	http   *http.Client
 	// orgPending marks a client built while the provider's org is still an
 	// unknown value (plan time, org fed from another resource). It can be handed
 	// to resources so they plan, but it never issues a request.
@@ -70,7 +73,8 @@ type Client struct {
 }
 
 // New constructs a Client. endpoint is the control-plane base URL (any trailing
-// slash is trimmed); org and token are the org id and bearer.
+// slash is trimmed); org and token are the org id and a static bearer. Use
+// WithTokenSource for a bearer that is re-minted before it expires.
 func New(endpoint, org, token string, httpClient *http.Client) *Client {
 	if httpClient == nil {
 		httpClient = http.DefaultClient
@@ -78,7 +82,7 @@ func New(endpoint, org, token string, httpClient *http.Client) *Client {
 	return &Client{
 		endpoint: strings.TrimRight(endpoint, "/"),
 		org:      org,
-		token:    token,
+		tokens:   oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token, TokenType: "Bearer"}),
 		http:     httpClient,
 	}
 }
@@ -88,6 +92,13 @@ func New(endpoint, org, token string, httpClient *http.Client) *Client {
 func NewOrgPending(endpoint, token string, httpClient *http.Client) *Client {
 	c := New(endpoint, "", token, httpClient)
 	c.orgPending = true
+	return c
+}
+
+// WithTokenSource replaces the static bearer by a source asked on every
+// request. It returns c.
+func (c *Client) WithTokenSource(tokens oauth2.TokenSource) *Client {
+	c.tokens = tokens
 	return c
 }
 
@@ -282,7 +293,11 @@ func (c *Client) send(ctx context.Context, method, url string, headers map[strin
 	if err != nil {
 		return response{}, nil, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	tok, err := c.tokens.Token()
+	if err != nil {
+		return response{}, nil, fmt.Errorf("obtain bearer token: %w", err)
+	}
+	req.Header.Set("Authorization", "Bearer "+tok.AccessToken)
 	if withOrg && c.org != "" {
 		req.Header.Set(orgHeader, c.org)
 	}
