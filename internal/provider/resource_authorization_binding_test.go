@@ -532,11 +532,13 @@ func TestAuthorizationBindingUpdateOfASpellingOnlyChangeMakesNoCallAndKeepsThePl
 	sch, obj := bindingSchema(t, r)
 	prior := bindingPlan("service:"+id, "", "")
 	prior.ID = types.StringValue("b1")
+	prior.Principal.Kind = types.StringValue("subject")
 	state := tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
 	if diags := state.Set(ctx, &prior); diags.HasError() {
 		t.Fatal(diags)
 	}
 	planned := bindingPlan("service-principal:"+id, "", "")
+	planned.Principal.Kind = types.StringValue("subject")
 	plan := tfsdk.Plan{Schema: sch, Raw: tftypes.NewValue(obj, nil)}
 	if diags := plan.Set(ctx, &planned); diags.HasError() {
 		t.Fatal(diags)
@@ -571,6 +573,7 @@ func TestPrincipalRequiresReplace(t *testing.T) {
 		{"spelling only", principal("subject", "service-principal:"+id), principal("subject", "service:"+id), false},
 		{"spelling only, back", principal("subject", "service:"+id), principal("subject", "service-principal:"+id), false},
 		{"another uuid", principal("subject", "service-principal:"+other), principal("subject", "service:"+id), true},
+		{"team service ref respelled", principal("team", "service-principal:"+id), principal("team", "service:"+id), true},
 		{"another kind", principal("team", "service:"+id), principal("subject", "service:"+id), true},
 		{"another ref", principal("team", "team-2"), principal("team", "team-1"), true},
 	}
