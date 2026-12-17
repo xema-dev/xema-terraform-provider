@@ -38,6 +38,7 @@ func TestProviderSchemaAttributes(t *testing.T) {
 	// gateway (`api_base_url`) with the same token; any attribute beyond these is
 	// another plane the provider would have to authenticate against and answer for.
 	want := map[string]bool{"endpoint": true, "org": true, "token": true, "api_base_url": true,
+		"service_principal_id": true, "realm": true, "oidc_audience": true,
 		"client_id": true, "client_secret": true, "token_endpoint": true}
 	for attr := range want {
 		if _, ok := resp.Schema.Attributes[attr]; !ok {

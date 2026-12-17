@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Federated mode, with no stored secret: set `service_principal_id`, `realm` and `oidc_audience` (`XEMA_SERVICE_PRINCIPAL_ID`, `XEMA_REALM`, `XEMA_OIDC_AUDIENCE`) and `api_base_url`. The provider takes the CI platform's OIDC token (GitHub Actions `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, else the file named by `XEMA_OIDC_TOKEN_FILE`), exchanges it at identity-api `/service-principal-federation/token` for a service token, and exchanges a fresh one before it expires. It is the third credential mode: exactly one of static token, client_credentials or federated applies.
+
 - The provider authenticates in exactly one mode, each by its complete set of inputs: a static `token` / `XEMA_TOKEN`, or client_credentials with the new `client_id`, `client_secret` (sensitive) and `token_endpoint` attributes (`XEMA_CLIENT_ID`, `XEMA_CLIENT_SECRET`, `XEMA_TOKEN_ENDPOINT`). client_credentials requests scope `audience:platform` and mints a new token before the current one expires, so a long apply no longer outlives its token. No mode, a partial set or several modes is a configuration error naming the variables. A configuration that sets only `token` is unchanged.
 
 - Deprecation: the `xema_role_assignment` state mover (`moved {}` onto `xema_authorization_binding`) is kept through v1.x and removed in v2.0.0. Apply on v1.x before upgrading to v2.0.0.

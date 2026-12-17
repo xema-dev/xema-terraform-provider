@@ -41,7 +41,13 @@ func (c *Client) serviceURL(service, path string) (string, error) {
 	if c.apiBaseURL == "" {
 		return "", ErrAPIBaseURLMissing
 	}
-	return c.apiBaseURL + "/" + service + path, nil
+	return joinServiceURL(c.apiBaseURL, service, path), nil
+}
+
+// joinServiceURL is `<api base url>/<service name><path>`; any trailing slash
+// of the base is trimmed.
+func joinServiceURL(apiBaseURL, service, path string) string {
+	return strings.TrimRight(apiBaseURL, "/") + "/" + service + path
 }
 
 func (c *Client) doService(ctx context.Context, method, service, path string, body any, out any) error {

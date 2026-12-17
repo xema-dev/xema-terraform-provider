@@ -17,6 +17,10 @@ const (
 	envClientID      = "XEMA_CLIENT_ID"
 	envClientSecret  = "XEMA_CLIENT_SECRET"
 	envTokenEndpoint = "XEMA_TOKEN_ENDPOINT"
+
+	envServicePrincipalID = "XEMA_SERVICE_PRINCIPAL_ID"
+	envRealm              = "XEMA_REALM"
+	envOIDCAudience       = "XEMA_OIDC_AUDIENCE"
 )
 
 // authMode is how the provider obtains its bearer. Exactly one applies.
@@ -25,6 +29,7 @@ type authMode string
 const (
 	authModeStaticToken       authMode = "static token"
 	authModeClientCredentials authMode = "client_credentials"
+	authModeFederated         authMode = "federated"
 )
 
 // authInputs is every credential input the provider reads, each already
@@ -34,6 +39,10 @@ type authInputs struct {
 	clientID      string
 	clientSecret  string
 	tokenEndpoint string
+
+	servicePrincipalID string
+	realm              string
+	oidcAudience       string
 }
 
 // authInput is one input of a mode: its value and the names an operator sets.
@@ -57,6 +66,11 @@ func (in authInputs) specs() []authModeSpec {
 			{in.clientID, "`client_id` / " + envClientID},
 			{in.clientSecret, "`client_secret` / " + envClientSecret},
 			{in.tokenEndpoint, "`token_endpoint` / " + envTokenEndpoint},
+		}},
+		{authModeFederated, []authInput{
+			{in.servicePrincipalID, "`service_principal_id` / " + envServicePrincipalID},
+			{in.realm, "`realm` / " + envRealm},
+			{in.oidcAudience, "`oidc_audience` / " + envOIDCAudience},
 		}},
 	}
 }
@@ -108,16 +122,32 @@ func describeModes(specs []authModeSpec) string {
 }
 
 // tokenSource builds the bearer source of the selected mode. A static token is
-// handled by the client itself and yields a nil source.
-func (in authInputs) tokenSource(mode authMode) oauth2.TokenSource {
+// handled by the client itself and yields a nil source. A federated source
+// reaches identity-api through the gateway at apiBaseURL and reads the CI
+// platform's OIDC token from getenv.
+func (in authInputs) tokenSource(mode authMode, apiBaseURL string, getenv func(string) string) (oauth2.TokenSource, error) {
 	switch mode {
 	case authModeClientCredentials:
 		return client.NewClientCredentialsSource(client.ClientCredentialsConfig{
 			ClientID:      in.clientID,
 			ClientSecret:  in.clientSecret,
 			TokenEndpoint: in.tokenEndpoint,
+		}, nil), nil
+	case authModeFederated:
+		if apiBaseURL == "" {
+			return nil, fmt.Errorf("federated credentials reach identity-api through the gateway: set `api_base_url` / %s", envAPIBaseURL)
+		}
+		assertions, err := client.AssertionSourceFromEnv(getenv, in.oidcAudience, nil)
+		if err != nil {
+			return nil, err
+		}
+		return client.NewFederatedSource(client.FederationConfig{
+			APIBaseURL:  apiBaseURL,
+			Realm:       in.realm,
+			PrincipalID: in.servicePrincipalID,
+			Assertions:  assertions,
 		}, nil)
 	default:
-		return nil
+		return nil, nil
 	}
 }
