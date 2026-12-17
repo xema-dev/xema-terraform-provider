@@ -37,7 +37,8 @@ const (
 )
 
 // How a service principal authenticates; the wire value of the spec's
-// `authentication`. Absent on the wire means client_secret.
+// `authentication`. The provider always sends it; the service treats an absent value
+// as client_secret only as a deprecated default.
 const (
 	authenticationClientSecret = "client_secret"
 	authenticationFederated    = "federated"
@@ -399,6 +400,7 @@ func (m servicePrincipalModel) toSpec() map[string]any {
 	if s := optString(m.Description); s != "" {
 		spec["description"] = s
 	}
+	spec["authentication"] = authenticationClientSecret
 	if m.federated() {
 		spec["authentication"] = authenticationFederated
 	}
