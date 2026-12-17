@@ -89,12 +89,19 @@ func (memberClaimSourcesValidator) ValidateObject(_ context.Context, req validat
 		id := s.id.ValueString()
 		claimValue := id
 		switch {
+		case kind.ValueString() == "GROUP" && s.id.IsNull():
+			refuse("A GROUP source names its object id.")
+			continue
 		case kind.ValueString() == "GROUP" && !s.value.IsNull():
 			refuse(fmt.Sprintf("A GROUP source carries its id in the token and takes no value (source %q).", id))
 		case kind.ValueString() == "APP_ROLE" && s.value.IsNull():
 			refuse(fmt.Sprintf("An APP_ROLE source names the app role's value its token carries (source %q).", id))
 		case kind.ValueString() == "APP_ROLE":
 			claimValue = s.value.ValueString()
+			if s.id.IsNull() {
+				// Without an id the role is keyed by its value.
+				id = claimValue
+			}
 		}
 		if ids[id] {
 			refuse(fmt.Sprintf("A source id appears once (source %q).", id))

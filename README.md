@@ -244,8 +244,8 @@ or key-order differences never show as drift.
 > **`xema_directory_binding`** is the organization's one external-directory binding
 > (id is the org id; import with it): `provider_ref`, `application_client_id`, a
 > `member_claim` (`kind` `GROUP` or `APP_ROLE`, and a set of `sources`, at least
-> one: each `{ id, value?, org_role? }`, `org_role` being `org_owner`, `org_admin`
-> or `org_member`; `value` is for `APP_ROLE` only). `sources` is a set, so the order
+> one: each `{ id?, value?, org_role? }`, `org_role` being `org_owner`, `org_admin`
+> or `org_member`; `value` is required for `APP_ROLE` and refused for `GROUP`; `id` is required for `GROUP` and optional for `APP_ROLE`, where absent keys the role by its value alone and needs an identity-api that accepts a role without an id: roll identity-api out before applying such a configuration, since an older one refuses it). `sources` is a set, so the order
 > written never drifts against the server's id-sorted answer.
 > Any change updates it in place, and
 > destroying it removes the binding but leaves memberships untouched.
