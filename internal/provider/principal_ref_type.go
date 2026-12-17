@@ -19,6 +19,9 @@ const storedServicePrincipalPrefix = "service-principal:"
 
 // canonicalPrincipalRef is the door's stored spelling of ref: `service:<uuid>` is accepted but stored as
 // `service-principal:<uuid>`; every other ref is its own spelling.
+//
+// @deprecated the door accepts and rewrites the legacy `service:<uuid>` spelling; this canonicalisation retires
+// with it, in a provider major, once the door refuses `service:<uuid>`.
 func canonicalPrincipalRef(ref string) string {
 	if workloadServiceUUIDRef.MatchString(ref) {
 		return storedServicePrincipalPrefix + strings.TrimPrefix(ref, "service:")
@@ -88,4 +91,15 @@ func (v principalRefValue) StringSemanticEquals(_ context.Context, o basetypes.S
 		return v.StringValue.Equal(other.StringValue), nil
 	}
 	return canonicalPrincipalRef(v.ValueString()) == canonicalPrincipalRef(other.ValueString()), nil
+}
+
+// samePrincipalRef reports whether two principals of one kind hold the same stored ref. The door rewrites
+// `service:<uuid>` only for a subject, so only a subject's ref is canonicalised. The ref type's own semantic
+// equality cannot see the kind and canonicalises for every kind; it applies to refresh only, and a replace is
+// decided here.
+func samePrincipalRef(a, b authorizationBindingPrincipalModel) bool {
+	if a.Kind.ValueString() == "subject" {
+		return canonicalPrincipalRef(a.Ref.ValueString()) == canonicalPrincipalRef(b.Ref.ValueString())
+	}
+	return a.Ref.ValueString() == b.Ref.ValueString()
 }

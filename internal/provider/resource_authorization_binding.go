@@ -122,8 +122,8 @@ func (r *authorizationBindingResource) Schema(_ context.Context, _ resource.Sche
 			"(`except`). Managed through authorization-api's bindings via the control plane, with the credential " +
 			"running Terraform: an administrator's token, or an org service principal's own token (a pipeline). " +
 			"The door judges the credential's authority the same way for both: it binds only what the credential's " +
-			"own bindings hold and may delegate; a refusal (403) is final. A binding cannot be updated, so any change replaces it: the old " +
-			"binding is ended before the new one is created, and the principal has no grant in between. " +
+			"own bindings hold and may delegate; a refusal (403) is final. A binding cannot be updated, so every change replaces it except respelling a service principal ref (`service:<id>` to " +
+			"`service-principal:<id>`), which is in place. A replacement ends the old binding before the new one is created, and the principal has no grant in between. " +
 			"A create never adopts a binding that already stands (409); import it by binding id.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
@@ -657,8 +657,7 @@ func principalRequiresReplace(ctx context.Context, req planmodifier.ObjectReques
 		resp.RequiresReplace = true
 		return
 	}
-	resp.RequiresReplace = !plan.Kind.Equal(state.Kind) ||
-		canonicalPrincipalRef(plan.Ref.ValueString()) != canonicalPrincipalRef(state.Ref.ValueString())
+	resp.RequiresReplace = !plan.Kind.Equal(state.Kind) || !samePrincipalRef(plan, state)
 }
 
 // Update applies the one in-place change a binding has: the spelling of a service principal ref. The door holds
@@ -671,8 +670,7 @@ func (r *authorizationBindingResource) Update(ctx context.Context, req resource.
 		return
 	}
 	if plan.Principal == nil || state.Principal == nil ||
-		!plan.Principal.Kind.Equal(state.Principal.Kind) ||
-		canonicalPrincipalRef(plan.Principal.Ref.ValueString()) != canonicalPrincipalRef(state.Principal.Ref.ValueString()) {
+		!plan.Principal.Kind.Equal(state.Principal.Kind) || !samePrincipalRef(*plan.Principal, *state.Principal) {
 		resp.Diagnostics.AddError("Authorization bindings are immutable",
 			"A binding has no field to change; a different target, principal, scope, environment, end, where or except replaces the resource.")
 		return

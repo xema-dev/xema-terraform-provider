@@ -37,8 +37,7 @@ const (
 )
 
 // How a service principal authenticates; the wire value of the spec's
-// `authentication`. The provider always sends it; the service treats an absent value
-// as client_secret only as a deprecated default.
+// `authentication`. The provider always sends it; the service requires it (an absent value is refused).
 const (
 	authenticationClientSecret = "client_secret"
 	authenticationFederated    = "federated"
