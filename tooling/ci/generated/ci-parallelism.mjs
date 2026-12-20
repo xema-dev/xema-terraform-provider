@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // GENERATED from tooling/ci/ci-parallelism.mjs
-// source-sha256: fd6c995b169eee0e1d3d085393d9e466f0614ef95c8ea4c1d8289baed67585b9
+// source-sha256: 92d717fa7542197b08a98354ebcf90dd6a6a7b4dd4a40a701380b98cfc972617
 // CI parallelism derived from the runner's REAL limits, not hand-picked per repo.
 //
 // This is the ONE canonical source. It is generated verbatim into each adopting
@@ -15,7 +15,10 @@
 //                    build 1536 MiB, typecheck max(3072 MiB, H + 1 GiB) so a task can grow to the heap the job sets; XEMA-13831) and build and typecheck also run no tests (no jest term, like XEMA_CI_TESTS=none, which keeps the slot of its class). Missing keeps lint sizing; unknown is a usage error.
 //   --report         an `if: always()` final step (cgroup v2): memory.events max/oom/oom_kill,
 //                    memory.stat anon/kernel, and memory.peak labelled as including page cache.
-//                    Never fails on a usage value; fails only on an unreadable file.
+//                    Never fails on a usage value; fails only on an unreadable file. With XEMA_CI_SAMPLE_FILE set and readable it
+//                    adds the sampler's `peak anon`, `max worker RSS` and worker count (XEMA-16727).
+//   --sample <file>  a background sampler (XEMA-16727, measurement only, sizes nothing): every SAMPLE_INTERVAL_MS it records the peak
+//                    memory.stat anon and the jest workers' max RSS (/proc) into <file>; it ends at SAMPLE_MAX_MS or when stopped.
 //
 // Formula, with M = memory limit, C = cores, B = M - RESERVE:
 //   SLOT = the class's slot; typecheck: max(SLOT_BYTES, H + TYPECHECK_OVERHEAD), H = this node's V8 heap ceiling (follows the job's NODE_OPTIONS)
@@ -23,7 +26,7 @@
 //   jest  = clamp(min(floor((B / turbo - JEST_BASE) / JEST_WORKER), floor(C / turbo)), 1, JEST_WORKER_CAP)
 //   idle  = min(JEST_WORKER, H * WORKER_IDLE_HEAP_PERCENT / 100), H = the jest workers' V8 heap ceiling
 // Invariants, asserted at runtime: turbo * (JEST_BASE + jest * JEST_WORKER) <= B, turbo * jest <= C.
-import { readFileSync, realpathSync } from 'node:fs';
+import { readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
@@ -34,7 +37,13 @@ const GIB = 1024 * MIB;
 export const Mode = Object.freeze({
   Derive: 'derive',
   Report: 'report',
+  Sample: 'sample',
 });
+
+const SAMPLE_INTERVAL_MS = 5000;
+// The sampler's own bound: it cannot outlive a job (the report step also stops it).
+const SAMPLE_MAX_MS = 6 * 60 * 60 * 1000;
+const SAMPLE_FILE_ENV = 'XEMA_CI_SAMPLE_FILE';
 
 // XEMA-11444: the job class sizes the turbo slot; build-only jobs (tsc, nest build) peak near 1.5 GiB, typed lint near 3 GiB.
 export const JobClass = Object.freeze({
@@ -323,29 +332,142 @@ export function reportPressure({ readFile }) {
   return (
     `ci-parallelism pressure: oom_kill=${events.oom_kill} oom=${events.oom} max=${events.max} ` +
     `| end of job: anon ${gib(stat.anon)} GiB, kernel ${gib(stat.kernel)} GiB of M ${memoryBytes / GIB} GiB ` +
-    `| memory.peak ${gib(peak)} GiB (includes page cache; not a sizing signal)`
+    `| memory.peak ${gib(peak)} GiB (includes page cache; not a sizing signal)` +
+    describeSample(readFile, process.env[SAMPLE_FILE_ENV])
   );
+}
+
+// Node options that take their value as the next argument (`--flag=value` is one token): that value is not the script.
+const NODE_SEPARATE_VALUE_FLAGS = new Set(['-r', '--require', '--import', '--loader', '--experimental-loader', '-e', '--eval', '-p', '--print', '-C', '--conditions', '--inspect-port', '--env-file', '--title', '--input-type']);
+
+/**
+ * True for a node process whose script (the first argv element after the executable that is neither a flag nor the value of a separate-value flag such as `--require x`) is a jest or vitest
+ * entry or worker. Judged from the argv elements, never from a word in the joined string: a pnpm, turbo or bash parent whose arguments
+ * mention jest is not a worker. `cmdline` is the raw /proc cmdline (NUL separated).
+ */
+export function isTestWorkerCmdline(cmdline) {
+  const argv = cmdline.split('\0').filter((a) => a !== '');
+  if (!/(^|\/)node(js)?$/.test(argv[0] ?? '')) return false;
+  let script;
+  for (let i = 1; i < argv.length; i++) {
+    const arg = argv[i];
+    if (!arg.startsWith('-')) {
+      script = arg;
+      break;
+    }
+    if (NODE_SEPARATE_VALUE_FLAGS.has(arg)) i++;
+  }
+  if (script === undefined) return false;
+  return /\/(jest-worker|jest|vitest)\//.test(script) || /(^|\/)(jest|vitest)(\.m?c?js)?$/.test(script) || /(^|\/)processChild\.js$/.test(script);
+}
+
+/**
+ * The RSS (bytes) of every jest or vitest worker process, read from /proc (Linux only, no `ps`): a process counts when isTestWorkerCmdline
+ * accepts its cmdline; the RSS is VmRSS of its status. A process that exits between the listing and the read is skipped.
+ */
+export function readWorkerRss({ listDir, readFile }) {
+  const rss = [];
+  for (const entry of listDir('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      if (!isTestWorkerCmdline(readFile(`/proc/${entry}/cmdline`))) continue;
+      const kib = /^VmRSS:\s+(\d+)\s+kB$/m.exec(readFile(`/proc/${entry}/status`));
+      if (kib) rss.push(Number(kib[1]) * 1024);
+    } catch {
+      // gone between the listing and the read
+    }
+  }
+  return rss;
+}
+
+/** Folds one tick (anon bytes, worker RSS bytes) into the running peaks; the worker count is the count at the highest max RSS. */
+export function foldSample(peak, anon, workerRss) {
+  const max = workerRss.length === 0 ? 0 : Math.max(...workerRss);
+  const next = { anon: Math.max(peak.anon, anon), maxRss: peak.maxRss, workers: peak.workers };
+  if (max > peak.maxRss) {
+    next.maxRss = max;
+    next.workers = workerRss.length;
+  }
+  return next;
+}
+
+export function formatSample(peak) {
+  return `anon=${peak.anon} maxrss=${peak.maxRss} workers=${peak.workers}`;
+}
+
+export function parseSample(text) {
+  const m = /^anon=(\d+) maxrss=(\d+) workers=(\d+)\s*$/.exec(text);
+  if (!m) throw new Error(`unparsable sample file content: ${JSON.stringify(text.slice(0, 80))}`);
+  return { anon: Number(m[1]), maxRss: Number(m[2]), workers: Number(m[3]) };
+}
+
+/** The sampler's part of the report line; empty when the sampler never wrote (it is evidence, not a gate). */
+export function describeSample(readFile, file) {
+  if (!file) return '';
+  let text;
+  try {
+    text = readFile(file);
+  } catch {
+    return '';
+  }
+  // XEMA-17304: an empty or half-written file (the sampler is killed mid-run) is no sample, never a failure of the report.
+  let peak;
+  try {
+    peak = parseSample(text);
+  } catch {
+    return ' | peak sample unreadable (empty or partial file), skipped';
+  }
+  return ` | peak anon ${(peak.anon / GIB).toFixed(2)} GiB, max worker RSS ${(peak.maxRss / GIB).toFixed(2)} GiB, ${peak.workers} workers at that peak`;
+}
+
+function runSampler(file) {
+  let peak = { anon: 0, maxRss: 0, workers: 0 };
+  const deadline = Date.now() + SAMPLE_MAX_MS;
+  const tick = () => {
+    try {
+      const { anon } = readKeyedCounters((f) => readFileSync(f, 'utf8'), CgroupPath.V2MemoryStat, ['anon']);
+      peak = foldSample(peak, anon, readWorkerRss({ listDir: readdirSync, readFile: (f) => readFileSync(f, 'utf8') }));
+      // XEMA-17304: write beside, then rename into place (atomic on one filesystem), so a reader never sees a truncated file.
+      writeFileSync(`${file}.tmp`, `${formatSample(peak)}\n`);
+      renameSync(`${file}.tmp`, file);
+    } catch {
+      // a failed tick is a missed sample, never a failure of the job
+    }
+    if (Date.now() >= deadline) process.exit(0);
+  };
+  tick();
+  setInterval(tick, SAMPLE_INTERVAL_MS);
 }
 
 /** The mode and the job class (undefined when `--class` is absent). Unknown flags, a missing or unknown class are usage errors. */
 function parseArgs(argv) {
   const flags = argv.slice(2);
-  const usage = () => new Error(`usage: ci-parallelism.mjs [--report] [--class ${Object.values(JobClass).join('|')}]; got ${flags.join(' ') || '(none)'}`);
+  const usage = () => new Error(`usage: ci-parallelism.mjs [--report] [--sample <file>] [--class ${Object.values(JobClass).join('|')}]; got ${flags.join(' ') || '(none)'}`);
   let mode = Mode.Derive;
   let jobClass;
+  let sampleFile;
   for (let i = 0; i < flags.length; i += 1) {
     if (flags[i] === '--report' && mode === Mode.Derive) mode = Mode.Report;
+    else if (flags[i] === '--sample' && mode === Mode.Derive && flags[i + 1] !== undefined) {
+      mode = Mode.Sample;
+      sampleFile = flags[i + 1];
+      i += 1;
+    }
     else if (flags[i] === '--class' && jobClass === undefined && Object.values(JobClass).includes(flags[i + 1])) {
       jobClass = flags[i + 1];
       i += 1;
     } else throw usage();
   }
-  return { mode, jobClass };
+  return { mode, jobClass, sampleFile };
 }
 
 function main(argv) {
   const readFile = (file) => readFileSync(file, 'utf8');
-  const { mode, jobClass } = parseArgs(argv);
+  const { mode, jobClass, sampleFile } = parseArgs(argv);
+  if (mode === Mode.Sample) {
+    runSampler(sampleFile);
+    return;
+  }
   if (mode === Mode.Report) {
     process.stderr.write(`${reportPressure({ readFile })}\n`);
     return;
