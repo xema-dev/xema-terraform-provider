@@ -18,7 +18,7 @@ inputs:
     required: true
   job-class:
     description: >-
-      XEMA-13831: the ci-parallelism job class (--class). `typecheck` sizes the turbo slot by the heap the job sets (NODE_OPTIONS), the
+      XEMA-13831: the ci-parallelism job class (--class). `typecheck` sizes the turbo slot by the node's own heap ceiling, the
       pre-check that typechecks. Empty: the default lint sizing.
     required: false
     default: ''
