@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // GENERATED from tooling/ci/ci-parallelism.mjs
-// source-sha256: 9f04749c99a18d92f46a0b23fff1c40fa1a5c4678bfbc806f884b059b6e34a76
+// source-sha256: 5738421e2e00e1b5074d46b52f13209717be24cf81ed0a95c370c8fcc4c2cc58
 // CI parallelism derived from the runner's REAL limits, not hand-picked per repo.
 //
 // This is the ONE canonical source. It is generated verbatim into each adopting
@@ -30,6 +30,8 @@
 // Invariants, asserted at runtime (without XEMA_CI_TEST_TASKS): turbo * (JEST_BASE + jest * JEST_WORKER) <= B, turbo * jest <= C.
 import { readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
+import process from 'node:process';
+import { setInterval } from 'node:timers';
 import { pathToFileURL } from 'node:url';
 import { getHeapStatistics } from 'node:v8';
 
