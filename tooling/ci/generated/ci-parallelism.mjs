@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // GENERATED from tooling/ci/ci-parallelism.mjs
-// source-sha256: 92d717fa7542197b08a98354ebcf90dd6a6a7b4dd4a40a701380b98cfc972617
+// source-sha256: 9f04749c99a18d92f46a0b23fff1c40fa1a5c4678bfbc806f884b059b6e34a76
 // CI parallelism derived from the runner's REAL limits, not hand-picked per repo.
 //
 // This is the ONE canonical source. It is generated verbatim into each adopting
@@ -25,7 +25,9 @@
 //   turbo = clamp(min(floor(B / SLOT), floor(B / (JEST_BASE + JEST_WORKER))), 1, floor(C * TURBO_CORES_PERCENT / 100))
 //   jest  = clamp(min(floor((B / turbo - JEST_BASE) / JEST_WORKER), floor(C / turbo)), 1, JEST_WORKER_CAP)
 //   idle  = min(JEST_WORKER, H * WORKER_IDLE_HEAP_PERCENT / 100), H = the jest workers' V8 heap ceiling
-// Invariants, asserted at runtime: turbo * (JEST_BASE + jest * JEST_WORKER) <= B, turbo * jest <= C.
+// XEMA_CI_TEST_TASKS = T (the tasks one turbo invocation runs together): turbo = T, jest = clamp(min(floor((B / T - JEST_BASE) / JEST_WORKER), max(1, floor(C / T))), 1, cap);
+//   never refused: when T * (JEST_BASE + JEST_WORKER) > B it warns (the runner layer's lever is XEMA_CI_TURBO_CONCURRENCY) and keeps one worker per task.
+// Invariants, asserted at runtime (without XEMA_CI_TEST_TASKS): turbo * (JEST_BASE + jest * JEST_WORKER) <= B, turbo * jest <= C.
 import { readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
@@ -41,7 +43,7 @@ export const Mode = Object.freeze({
 });
 
 const SAMPLE_INTERVAL_MS = 5000;
-// The sampler's own bound: it cannot outlive a job (the report step also stops it).
+// The sampler's own bound: it cannot outlive a job (the report step stops the pid the sampler step wrote, test-lane.yaml.tmpl).
 const SAMPLE_MAX_MS = 6 * 60 * 60 * 1000;
 const SAMPLE_FILE_ENV = 'XEMA_CI_SAMPLE_FILE';
 
@@ -107,6 +109,10 @@ export const WORKER_IDLE_HEAP_PERCENT = 75;
 
 // XEMA-9022: the share of the cores turbo may use, an integer 1-100; 50 is the long-standing floor(C / 2).
 export const TURBO_CORES_PERCENT = { env: 'XEMA_CI_TURBO_CORES_PERCENT', default: 50 };
+
+// The test tasks one turbo invocation runs together: the jest memory budget is split across them (each holds a jest parent and its workers),
+// so turbo x (JEST_BASE + jest x JEST_WORKER) <= budget holds for what really runs at once. Unset: sized by the core share.
+export const TEST_TASKS = { env: 'XEMA_CI_TEST_TASKS' };
 
 function parsePositiveInteger(text, source) {
   const value = text.trim();
@@ -197,6 +203,12 @@ export function readConstants(env) {
     }
     out.TURBO_CORES_PERCENT = value;
   }
+  const tasks = env[TEST_TASKS.env];
+  if (tasks !== undefined && tasks !== '') {
+    const value = parsePositiveInteger(tasks, TEST_TASKS.env);
+    if (value < 1) throw new Error(`${TEST_TASKS.env}: expected a positive integer, got ${JSON.stringify(tasks.trim().slice(0, 80))}`);
+    out.TEST_TASKS = value;
+  }
   return out;
 }
 
@@ -236,6 +248,23 @@ export function deriveParallelism({ memoryBytes, cores, constants, heapLimitByte
   if (!runsTests) {
     const turbo = clamp(Math.floor(budget / SLOT_BYTES), 1, coreCap);
     return { turbo, jest: null, budget, jestMemoryBytes: 0, workerIdleMemoryLimit: idleLimit };
+  }
+  if (constants.TEST_TASKS !== undefined) {
+    // XEMA_CI_TEST_TASKS: the invocation runs that many test tasks together. Never refused, never a turbo cap (owner 12-20: the runner layer caps, on
+    // OOM evidence): each task gets the workers its share holds, at least one. When one worker per task does not fit, the warning names the lever.
+    const tasks = constants.TEST_TASKS;
+    const jest = clamp(
+      Math.min(Math.floor((budget / tasks - JEST_BASE_BYTES) / JEST_WORKER_BYTES), Math.max(1, Math.floor(cores / tasks))),
+      1,
+      JEST_WORKER_CAP,
+    );
+    const need = JEST_BASE_BYTES + JEST_WORKER_BYTES;
+    const fits = Math.max(1, Math.floor(budget / need));
+    const warning = tasks * need > budget
+      ? `::warning::${tasks} test tasks run together and each needs at least ${need / MIB} MiB (jest base + one worker), ${(tasks * need) / MIB} MiB in all, ` +
+        `but the budget is ${budget / MIB} MiB: turbo is not capped here; set the repository variable ${EnvVar.TurboConcurrency} to ${fits} or less if the runner is killed`
+      : null;
+    return { turbo: tasks, jest, budget, jestMemoryBytes: tasks * (JEST_BASE_BYTES + jest * JEST_WORKER_BYTES), workerIdleMemoryLimit: idleLimit, warning };
   }
   const turboForOneJest = Math.floor(budget / (JEST_BASE_BYTES + JEST_WORKER_BYTES));
   const turbo = clamp(
@@ -364,14 +393,25 @@ export function isTestWorkerCmdline(cmdline) {
 /**
  * The RSS (bytes) of every jest or vitest worker process, read from /proc (Linux only, no `ps`): a process counts when isTestWorkerCmdline
  * accepts its cmdline; the RSS is VmRSS of its status. A process that exits between the listing and the read is skipped.
+ * XEMA-18930: on a shared runner /proc lists other jobs' processes too, so a process counts only when its /proc/<pid>/cgroup equals
+ * /proc/self/cgroup (the sampler's own cgroup, which a cgroup namespace makes the job's container). The cgroup filter is used rather
+ * than the descendant tree because it needs no parent walk and survives reparenting of the nohup'd sampler. When the own cgroup is
+ * unreadable (no cgroup fs) the filter is off: this is measurement, never a gate. `procRoot` is a parameter for tests.
  */
-export function readWorkerRss({ listDir, readFile }) {
+export function readWorkerRss({ listDir, readFile, procRoot = '/proc' }) {
   const rss = [];
-  for (const entry of listDir('/proc')) {
+  let own;
+  try {
+    own = readFile(`${procRoot}/self/cgroup`);
+  } catch {
+    own = undefined;
+  }
+  for (const entry of listDir(procRoot)) {
     if (!/^\d+$/.test(entry)) continue;
     try {
-      if (!isTestWorkerCmdline(readFile(`/proc/${entry}/cmdline`))) continue;
-      const kib = /^VmRSS:\s+(\d+)\s+kB$/m.exec(readFile(`/proc/${entry}/status`));
+      if (own !== undefined && readFile(`${procRoot}/${entry}/cgroup`) !== own) continue;
+      if (!isTestWorkerCmdline(readFile(`${procRoot}/${entry}/cmdline`))) continue;
+      const kib = /^VmRSS:\s+(\d+)\s+kB$/m.exec(readFile(`${procRoot}/${entry}/status`));
       if (kib) rss.push(Number(kib[1]) * 1024);
     } catch {
       // gone between the listing and the read
@@ -448,7 +488,7 @@ function parseArgs(argv) {
   let sampleFile;
   for (let i = 0; i < flags.length; i += 1) {
     if (flags[i] === '--report' && mode === Mode.Derive) mode = Mode.Report;
-    else if (flags[i] === '--sample' && mode === Mode.Derive && flags[i + 1] !== undefined) {
+    else if (flags[i] === '--sample' && mode === Mode.Derive && flags[i + 1] !== undefined && !flags[i + 1].startsWith('--')) {
       mode = Mode.Sample;
       sampleFile = flags[i + 1];
       i += 1;
@@ -474,6 +514,7 @@ function main(argv) {
   }
   const derived = deriveFromRunner({ readFile, availableCores: os.availableParallelism(), env: process.env, ...(jobClass === undefined ? {} : { jobClass }) });
   process.stderr.write(`${summarize(derived)}\n`);
+  if (derived.result.warning) process.stderr.write(`${derived.result.warning}\n`);
   process.stdout.write(`${toEnvLines(derived.result).join('\n')}\n`);
 }
 
