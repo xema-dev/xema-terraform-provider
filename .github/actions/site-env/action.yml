@@ -1,0 +1,21 @@
+# GENERATED from tooling/ci/ci-steps/site-env.action.yml
+# source-sha256: d552fd749079e64c83e857be6079535f5e03da310c5a9a6191f3aae7c2c73d90
+name: site-env
+description: >-
+  Exports the per-site runner values to GITHUB_ENV for the steps after it: pnpm_config_store_dir, from the runner's own
+  XEMA_PNPM_STORE_DIR first. Holds no secret; a secret stays a step env in the caller.
+inputs:
+  pnpm-store-dir:
+    description: >-
+      The repository variable PNPM_STORE_DIR, used only when the runner sets no XEMA_PNPM_STORE_DIR (the deprecated fallback; pass
+      the PNPM_STORE_DIR repository variable). With neither, the store is a job-local directory under RUNNER_TEMP and a warning is printed.
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Export the pnpm store
+      shell: bash
+      env:
+        PNPM_STORE_DIR: ${{ inputs.pnpm-store-dir }}
+      run: bash "${GITHUB_ACTION_PATH}/pnpm-store.sh"

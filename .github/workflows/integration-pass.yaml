@@ -79,28 +79,7 @@ jobs:
         with:
           go-version-file: xema-terraform-provider/go.mod
           cache: false
-      # The candidate pass lints the workflow and action files the batch changes with actionlint (pass-remote run).
-      - name: Install actionlint
-        run: |
-          set -euo pipefail
-          # A pinned upstream release, verified against its published checksums and the digest pinned here, into RUNNER_TEMP: no sudo, no package mirror.
-          version=1.7.12
-          case "$(uname -m)" in
-            x86_64) arch=amd64; sum=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
-            aarch64) arch=arm64; sum=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
-            *) echo "::error::no pinned actionlint for $(uname -m)"; exit 1 ;;
-          esac
-          asset="actionlint_${version}_linux_${arch}.tar.gz"
-          dir="${RUNNER_TEMP}/actionlint"
-          mkdir -p "${dir}"
-          base="https://github.com/rhysd/actionlint/releases/download/v${version}"
-          curl -fsSL --retry 3 -o "${dir}/${asset}" "${base}/${asset}"
-          curl -fsSL --retry 3 -o "${dir}/checksums.txt" "${base}/actionlint_${version}_checksums.txt"
-          echo "${sum}  ${asset}" | (cd "${dir}" && grep -F -x -f - checksums.txt >/dev/null) || { echo "::error::the published checksums do not hold the pinned ${asset} digest"; exit 1; }
-          echo "${sum}  ${dir}/${asset}" | sha256sum -c -
-          tar -xzf "${dir}/${asset}" -C "${dir}" actionlint
-          echo "${dir}" >> "${GITHUB_PATH}"
-          "${dir}/actionlint" -version
+      # The candidate pass lints the workflow and action files the batch changes with actionlint (pass-remote run); land-queue installs it only then.
       - name: Set the committer identity for the relock and derive commits
         run: |
           git config user.name "github-actions[bot]"
@@ -150,28 +129,7 @@ jobs:
         uses: ./xema-terraform-provider/.github/actions/lq-runner-setup
         with:
           tools-read-token: ${{ steps.tools-token.outputs.token }}
-      # The light check lints the workflow and action files its range changes with actionlint (pass-remote precheck).
-      - name: Install actionlint
-        run: |
-          set -euo pipefail
-          # A pinned upstream release, verified against its published checksums and the digest pinned here, into RUNNER_TEMP: no sudo, no package mirror.
-          version=1.7.12
-          case "$(uname -m)" in
-            x86_64) arch=amd64; sum=8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8 ;;
-            aarch64) arch=arm64; sum=325e971b6ba9bfa504672e29be93c24981eeb1c07576d730e9f7c8805afff0c6 ;;
-            *) echo "::error::no pinned actionlint for $(uname -m)"; exit 1 ;;
-          esac
-          asset="actionlint_${version}_linux_${arch}.tar.gz"
-          dir="${RUNNER_TEMP}/actionlint"
-          mkdir -p "${dir}"
-          base="https://github.com/rhysd/actionlint/releases/download/v${version}"
-          curl -fsSL --retry 3 -o "${dir}/${asset}" "${base}/${asset}"
-          curl -fsSL --retry 3 -o "${dir}/checksums.txt" "${base}/actionlint_${version}_checksums.txt"
-          echo "${sum}  ${asset}" | (cd "${dir}" && grep -F -x -f - checksums.txt >/dev/null) || { echo "::error::the published checksums do not hold the pinned ${asset} digest"; exit 1; }
-          echo "${sum}  ${dir}/${asset}" | sha256sum -c -
-          tar -xzf "${dir}/${asset}" -C "${dir}" actionlint
-          echo "${dir}" >> "${GITHUB_PATH}"
-          "${dir}/actionlint" -version
+      # The light check lints the workflow and action files its range changes with actionlint (pass-remote precheck); land-queue installs it only then.
       # No pnpm install step: pass-remote precheck runs its own install.
       - name: pass-remote precheck
         # No GITHUB_TOKEN or GH_TOKEN here.
