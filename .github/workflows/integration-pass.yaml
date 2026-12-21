@@ -49,10 +49,38 @@ jobs:
       # (the lq-runner-setup action's steps inherit job env); an unset variable is empty and means the default.
       XEMA_CI_RESERVE_MIB: ${{ vars.XEMA_CI_RESERVE_MIB }}
       XEMA_CI_SLOT_MIB: ${{ vars.XEMA_CI_SLOT_MIB }}
-      XEMA_CI_JEST_BASE_MIB: ${{ vars.XEMA_CI_JEST_BASE_MIB }}
-      XEMA_CI_JEST_WORKER_MIB: ${{ vars.XEMA_CI_JEST_WORKER_MIB }}
     steps:
+      # A run for a candidate that already finished (landed, withdrawn or replaced: land-queue deleted its branch and its notes ref) has nothing to verify and is
+      # no red for anybody: this first step prints one line and every later step of the job is skipped, so the run ends successful (XEMA-19006; XEMA-19017: a step of
+      # the job's own, not a job of its own, so no second runner is picked up). Only both refs gone says finished; a candidate whose branch is still there but
+      # whose note is missing stays a failure of the runner setup. The refs are read with `git ls-remote` and no checkout, the token through GIT_CONFIG_* env and
+      # never argv, as the runner setup reads the note.
+      - name: Look for the candidate's refs
+        id: gate
+        # No checkout yet, so the workflow default working-directory does not exist on the runner; runner.temp always does.
+        working-directory: ${{ runner.temp }}
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME" =~ ^lq-(candidate|precheck)/xema-terraform-provider/[A-Za-z0-9._-]+$ ]]; then
+            echo "finished=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${AUTH_B64}"
+          REFS="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+            git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/${REF_NAME}" "refs/notes/${REF_NAME}")"
+          if [ -z "$REFS" ]; then
+            echo "candidate ${REF_NAME##*/} already finished; nothing to verify"
+            echo "finished=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "finished=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.finished != 'true'
         with:
           path: xema-terraform-provider
           ref: ${{ github.sha }}
@@ -60,7 +88,43 @@ jobs:
           # The job token never sits in .git/config through install, prewarm and the turbo tasks; only the
           # note fetch and pass-remote fetch in the setup action get it, through their env.
           persist-credentials: false
+      # XEMA-19017: a unit is graded for tokens and private keys before it can land, in every repository (a repository that lands only through land-queue has no other
+      # scan), and before any of its code runs: the first step after the checkout of every first job. Only the commits of the range since the landing branch are scanned
+      # (a second or less; every commit is graded, a merge against each of its parents, a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
+      # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
+      # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. A landing branch with no gitleaks action yet (the unit that adopts
+      # it) is scanned with the unit's own copy: @deprecated, the adoption fallback (the last step of this group and the hashFiles conditions of the two scans) is
+      # deleted once every pass repository's landing branch carries .github/actions/gitleaks.
+      - name: Fetch the secret scan's action and rules from the landing branch
+        if: steps.gate.outputs.finished != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: lq-gitleaks-base
+          ref: develop
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/gitleaks
+            .gitleaks.toml
+            .github/gitleaks-base.toml
+            tooling/ci/ci-steps/gitleaks-base.toml
+            .gitleaksignore
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Scan the range for secrets
+        if: steps.gate.outputs.finished != 'true' && hashFiles('lq-gitleaks-base/.github/actions/gitleaks/action.yml') != ''
+        uses: ./lq-gitleaks-base/.github/actions/gitleaks
+        with:
+          range-bases: refs/remotes/origin/develop
+          trusted-config-dir: ${{ github.workspace }}/lq-gitleaks-base
+          working-directory: xema-terraform-provider
+      - name: Scan the range for secrets (the landing branch has no gitleaks action yet, so this unit adopts it)
+        if: steps.gate.outputs.finished != 'true' && hashFiles('lq-gitleaks-base/.github/actions/gitleaks/action.yml') == ''
+        uses: ./xema-terraform-provider/.github/actions/gitleaks
+        with:
+          range-bases: refs/remotes/origin/develop
+          working-directory: xema-terraform-provider
       - name: Mint the tools read token (xema-tools-reader App)
+        if: steps.gate.outputs.finished != 'true'
         id: tools-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -70,27 +134,32 @@ jobs:
           repositories: xema-monorepo
           permission-contents: read
       - name: Set up the land-queue runner
+        if: steps.gate.outputs.finished != 'true'
         uses: ./xema-terraform-provider/.github/actions/lq-runner-setup
         with:
           tools-read-token: ${{ steps.tools-token.outputs.token }}
       # XEMA-15200: xema-terraform-provider's pass build runs gofmt, go vet and go build.
       - name: Set up Go
+        if: steps.gate.outputs.finished != 'true'
         uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
           go-version-file: xema-terraform-provider/go.mod
           cache: false
       # The candidate pass lints the workflow and action files the batch changes with actionlint (pass-remote run); land-queue installs it only then.
       - name: Set the committer identity for the relock and derive commits
+        if: steps.gate.outputs.finished != 'true'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
       # XEMA-6231: the runner relocks and installs the candidate (a batch that changed an install input has an outdated lockfile, so a frozen
       # install would fail): pass-remote install runs the pass's own relock, the install, and commits the lockfile on top of the candidate.
       - name: pass-remote install
+        if: steps.gate.outputs.finished != 'true'
         env:
           TOOLS: ${{ github.workspace }}/tools
         run: node "$TOOLS/tooling/agents/bin/land-queue" pass-remote install xema-terraform-provider
       - name: pass-remote run
+        if: steps.gate.outputs.finished != 'true'
         # No GITHUB_TOKEN or GH_TOKEN here: pass-remote run exits 2 if either is set.
         env:
           TOOLS: ${{ github.workspace }}/tools
@@ -108,7 +177,37 @@ jobs:
     # XEMA-11819: 88 = ceil(1.25 x 70 min), the largest measured pre-check (run 46196125175, a kernel-contracts change that typechecks its dependents).
     timeout-minutes: 88
     steps:
+      # A run for a candidate that already finished (landed, withdrawn or replaced: land-queue deleted its branch and its notes ref) has nothing to verify and is
+      # no red for anybody: this first step prints one line and every later step of the job is skipped, so the run ends successful (XEMA-19006; XEMA-19017: a step of
+      # the job's own, not a job of its own, so no second runner is picked up). Only both refs gone says finished; a candidate whose branch is still there but
+      # whose note is missing stays a failure of the runner setup. The refs are read with `git ls-remote` and no checkout, the token through GIT_CONFIG_* env and
+      # never argv, as the runner setup reads the note.
+      - name: Look for the candidate's refs
+        id: gate
+        # No checkout yet, so the workflow default working-directory does not exist on the runner; runner.temp always does.
+        working-directory: ${{ runner.temp }}
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$REF_NAME" =~ ^lq-(candidate|precheck)/xema-terraform-provider/[A-Za-z0-9._-]+$ ]]; then
+            echo "finished=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
+          echo "::add-mask::${AUTH_B64}"
+          REFS="$(GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
+            GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
+            git ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "refs/heads/${REF_NAME}" "refs/notes/${REF_NAME}")"
+          if [ -z "$REFS" ]; then
+            echo "candidate ${REF_NAME##*/} already finished; nothing to verify"
+            echo "finished=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "finished=false" >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.gate.outputs.finished != 'true'
         with:
           path: xema-terraform-provider
           ref: ${{ github.sha }}
@@ -116,7 +215,43 @@ jobs:
           # The job token never sits in .git/config through the install and the lint; only the
           # note fetch and pass-remote fetch in the setup action get it, through their env.
           persist-credentials: false
+      # XEMA-19017: a unit is graded for tokens and private keys before it can land, in every repository (a repository that lands only through land-queue has no other
+      # scan), and before any of its code runs: the first step after the checkout of every first job. Only the commits of the range since the landing branch are scanned
+      # (a second or less; every commit is graded, a merge against each of its parents, a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
+      # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
+      # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. A landing branch with no gitleaks action yet (the unit that adopts
+      # it) is scanned with the unit's own copy: @deprecated, the adoption fallback (the last step of this group and the hashFiles conditions of the two scans) is
+      # deleted once every pass repository's landing branch carries .github/actions/gitleaks.
+      - name: Fetch the secret scan's action and rules from the landing branch
+        if: steps.gate.outputs.finished != 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: lq-gitleaks-base
+          ref: develop
+          fetch-depth: 1
+          sparse-checkout: |
+            .github/actions/gitleaks
+            .gitleaks.toml
+            .github/gitleaks-base.toml
+            tooling/ci/ci-steps/gitleaks-base.toml
+            .gitleaksignore
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: Scan the range for secrets
+        if: steps.gate.outputs.finished != 'true' && hashFiles('lq-gitleaks-base/.github/actions/gitleaks/action.yml') != ''
+        uses: ./lq-gitleaks-base/.github/actions/gitleaks
+        with:
+          range-bases: refs/remotes/origin/develop
+          trusted-config-dir: ${{ github.workspace }}/lq-gitleaks-base
+          working-directory: xema-terraform-provider
+      - name: Scan the range for secrets (the landing branch has no gitleaks action yet, so this unit adopts it)
+        if: steps.gate.outputs.finished != 'true' && hashFiles('lq-gitleaks-base/.github/actions/gitleaks/action.yml') == ''
+        uses: ./xema-terraform-provider/.github/actions/gitleaks
+        with:
+          range-bases: refs/remotes/origin/develop
+          working-directory: xema-terraform-provider
       - name: Mint the tools read token (xema-tools-reader App)
+        if: steps.gate.outputs.finished != 'true'
         id: tools-token
         uses: actions/create-github-app-token@64ab729a6294000f5aa4a4bc0b73d1f32bc45510 # v3.3.0
         with:
@@ -126,12 +261,14 @@ jobs:
           repositories: xema-monorepo
           permission-contents: read
       - name: Set up the land-queue runner
+        if: steps.gate.outputs.finished != 'true'
         uses: ./xema-terraform-provider/.github/actions/lq-runner-setup
         with:
           tools-read-token: ${{ steps.tools-token.outputs.token }}
       # The light check lints the workflow and action files its range changes with actionlint (pass-remote precheck); land-queue installs it only then.
       # No pnpm install step: pass-remote precheck runs its own install.
       - name: pass-remote precheck
+        if: steps.gate.outputs.finished != 'true'
         # No GITHUB_TOKEN or GH_TOKEN here.
         env:
           TOOLS: ${{ github.workspace }}/tools
