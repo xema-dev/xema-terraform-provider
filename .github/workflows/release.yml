@@ -13,7 +13,7 @@ permissions:
 jobs:
   goreleaser:
     name: goreleaser
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: [blacksmith-2vcpu-ubuntu-2604]
     timeout-minutes: 20
     steps:
       - name: Checkout

@@ -9,7 +9,7 @@ permissions:
 jobs:
   test:
     name: go test
-    runs-on: ${{ fromJSON(vars.CI_RUNNER) }}
+    runs-on: [blacksmith-2vcpu-ubuntu-2604]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
