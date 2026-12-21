@@ -1,0 +1,57 @@
+# GENERATED from tooling/ci/ci-steps/gitleaks-base.toml
+# source-sha256: b1e753af2bb8e7a0365160e0f0871449bb06297c230f26e9b9fa57b1fdfdbadd
+# Fleet secret-scan rules: gitleaks' maintained default rules plus Xema's own patterns and the generic allowlist. A repository's
+# .gitleaks.toml extends this file (`[extend] path = ".github/gitleaks-base.toml"`) and adds its own allowlist entries.
+#
+# Add a path or regex to an allowlist only after a human review; never to silence the scanner.
+# gitleaks 8.30.1 trap: a global [[allowlists]] with condition = "AND" that sets paths and regexes but no targetRules exempts the whole path, not only its regex matches; keep the regex in the allowlist of the rule it excuses.
+title = "xema-gitleaks-base"
+
+[extend]
+useDefault = true
+
+# Docker config.json `auths` entry holding a literal base64 credential.
+[[rules]]
+id = "xema-docker-auths-literal"
+description = "Docker config.json `auth` with a literal base64 credential"
+regex = '''"auth"\s*:\s*"[A-Za-z0-9+/=]{20,}"'''
+keywords = ["auth"]
+
+# `.env`-style assignment with a long high-entropy right-hand side.
+# `.env.example` and friends are the canonical placeholder files and are
+# excluded by path; dev/local/test-prefixed values are placeholders.
+[[rules]]
+id = "xema-env-high-entropy-value"
+description = ".env-style high-entropy value (likely secret)"
+path = '''(^|/)\.env(\.[A-Za-z0-9_-]+)?$'''
+regex = '''(?m)^[A-Z][A-Z0-9_]*=['"]?([A-Za-z0-9+/=_-]{32,})['"]?\s*$'''
+secretGroup = 1
+entropy = 3.5
+keywords = ["="]
+  [[rules.allowlists]]
+  description = "placeholder sentinels and dev/local/test values"
+  regexTarget = "match"
+  regexes = [
+    '''=['"]?(dev|local|test|fake|stub|sample|fixture|nonce)[-_]''',
+    '''=['"]?(REPLACE_ME|CHANGE_ME|TODO)''',
+  ]
+  [[rules.allowlists]]
+  description = ".env.example / .env.sample / .env.template are placeholder files"
+  paths = ['''\.env\.(example|sample|template)$''']
+
+[allowlist]
+description = "lockfiles and placeholder values (a tracked build/, dist/ or coverage/ is scanned)"
+paths = [
+  '''(^|/)package-lock\.json$''',
+  '''(^|/)pnpm-lock\.yaml$''',
+  '''(^|/)yarn\.lock$''',
+  '''(^|/)\.pnp\.cjs$''',
+]
+# Placeholder-style values that mark a token as fake (the old scanner's
+# PLACEHOLDER_HINTS), and lines that say so in prose.
+regexes = [
+  '''xxxxxxxx''',
+  '''AAAABBBBCCCC''',
+  '''AKIAABCDEFGHI''',
+  '''ghp_abcdef0123456789''',
+]
