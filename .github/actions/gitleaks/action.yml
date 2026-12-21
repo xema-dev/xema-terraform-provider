@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: c42fe8cf8fb3ec8c87456e6e699775ebb71a1ac8c68e0c78b1ba8260160c6dcd
+# source-sha256: a374057cd24a3cd1b3aba3b66739677141402e8b9ac117f53562510b0f52f129
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -10,7 +10,7 @@ description: >-
   graded (`gitleaks git --log-opts="-m --text <base>..HEAD"`: every commit, and each merge against each parent, so a secret added in a conflict resolution is graded; a few seconds
   for a typical unit, never the full history), still with the validated config, and a finding fails the step. Inline `gitleaks:allow` comments are never honoured in a range scan.
   The exemptions and rules come from the landing branch only WITH `trusted-config-dir` (a checkout of it): then the config, the base rules and the `.gitleaksignore` are that
-  directory's, not the tree's own (see scan-tree.sh). Without it the exported tree's own `.gitleaksignore` and config apply, so a caller of a range scan must set it, except the @deprecated adoption fallback of the generated pass (a landing branch with no gitleaks action yet), which scans with the unit's own copy until it is deleted.
+  directory's, not the tree's own (see scan-tree.sh). A range scan (`range-bases`) is refused without it: the exported tree's own `.gitleaksignore` and config would apply.
   The caller's checkout must hold that history (fetch-depth 0) and `working-directory` names the repository's directory in the workspace.
 inputs:
   range-bases:
@@ -77,6 +77,7 @@ runs:
           cd "${scan_dir}"
           gitleaks dir -v --redact --no-banner --config "${config}" .
         else
+          if [ -z "${TRUSTED_CONFIG_DIR}" ]; then echo "::error::a range scan needs trusted-config-dir (the landing branch's config and exemptions): the unit's own would apply"; exit 1; fi
           base=""
           base_ref=""
           for ref in ${RANGE_BASES}; do
@@ -91,11 +92,15 @@ runs:
           if [ "${count}" = 0 ] && [ "$(git rev-parse HEAD)" != "$(git rev-parse "${base_ref}^{commit}")" ]; then echo "::error::the range ${base}..HEAD holds 0 commits but HEAD is not ${base_ref}"; exit 1; fi
           # A finding exits non-zero and fails the step: a secret in a unit never lands (a security refusal).
           # Every commit of the range is graded, and `-m` shows each merge's diff against each parent, so a key added in one commit and removed in the next, and one that
-          # exists only in a conflict resolution, are both seen (a first-parent walk shows a merge's net diff alone). The history is read from the repository's git dir, so
-          # no .gitleaksignore of the unit's tree is loaded; the exemptions are the export's .gitleaksignore (the landing branch's, see scan-tree.sh), and inline
-          # `gitleaks:allow` comments are ignored: an exemption is reviewed on the landing branch first. `--text` makes git diff every file as text, so a text file
-          # holding a NUL byte (which git would call binary and skip) is graded too; real binaries produced no findings and cost about 10% more time on 600 commits.
-          git_dir="$(git rev-parse --absolute-git-dir)"
+          # exists only in a conflict resolution, are both seen (a first-parent walk shows a merge's net diff alone). Inline `gitleaks:allow` comments are ignored:
+          # an exemption is reviewed on the landing branch first. `--text` makes git diff every file as text, so a text file holding a NUL byte (which git would
+          # call binary and skip) is graded too; real binaries produced no findings and cost about 10% more time on 600 commits.
+          # gitleaks always reads <source>/.gitleaksignore, and the source's own .git folder may hold a leftover of an earlier run on a reused runner, so the history is read
+          # from a fresh bare clone made here (its objects shared, nothing else carried over): the only ignore file read is the export's, the landing branch's.
+          src="${RUNNER_TEMP}/gitleaks-history.git"
+          rm -rf "${src}"
+          git clone -q --bare --shared "$(pwd)" "${src}"
+          cp "${scan_dir}/.gitleaksignore" "${src}/.gitleaksignore" 2>/dev/null || true
           cd "${scan_dir}"
-          gitleaks git -v --redact --no-banner --ignore-gitleaks-allow --config "${config}" --log-opts="-m --text ${base}..HEAD" "${git_dir}"
+          gitleaks git -v --redact --no-banner --ignore-gitleaks-allow --config "${config}" --log-opts="-m --text ${base}..HEAD" "${src}"
         fi
