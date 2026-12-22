@@ -53,6 +53,10 @@ type providerModel struct {
 	ClientSecret  types.String `tfsdk:"client_secret"`
 	TokenEndpoint types.String `tfsdk:"token_endpoint"`
 
+	RefreshToken         types.String `tfsdk:"refresh_token"`
+	RefreshClientID      types.String `tfsdk:"refresh_client_id"`
+	RefreshTokenEndpoint types.String `tfsdk:"refresh_token_endpoint"`
+
 	ServicePrincipalID types.String `tfsdk:"service_principal_id"`
 	Realm              types.String `tfsdk:"realm"`
 	OIDCAudience       types.String `tfsdk:"oidc_audience"`
@@ -70,7 +74,8 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 			"Authenticate in exactly one way, each by its complete set of inputs (attribute or environment variable); " +
 			"none, a partial set or several is a configuration error: " +
 			"(1) a static bearer: `token` / XEMA_TOKEN; " +
-			"(2) client_credentials: `client_id` / XEMA_CLIENT_ID, `client_secret` / XEMA_CLIENT_SECRET and `token_endpoint` / XEMA_TOKEN_ENDPOINT, " +
+			"(2) refresh_token (a person's login): `refresh_token` / XEMA_REFRESH_TOKEN, `refresh_client_id` / XEMA_REFRESH_CLIENT_ID and `refresh_token_endpoint` / XEMA_REFRESH_TOKEN_ENDPOINT, which exchanges the refresh token for an access token and again before it expires; " +
+			"(2b) client_credentials: `client_id` / XEMA_CLIENT_ID, `client_secret` / XEMA_CLIENT_SECRET and `token_endpoint` / XEMA_TOKEN_ENDPOINT, " +
 			"which mints a service token with scope `audience:platform` and mints a new one before it expires, so a long apply never outlives its credential; " +
 			"(3) federated, with no stored secret: `service_principal_id` / XEMA_SERVICE_PRINCIPAL_ID, `realm` / XEMA_REALM and `oidc_audience` / XEMA_OIDC_AUDIENCE, " +
 			"which exchanges the CI platform's OIDC token (GitHub Actions with `permissions: id-token: write`, or a file named by XEMA_OIDC_TOKEN_FILE) " +
@@ -95,7 +100,7 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 			"token": schema.StringAttribute{
 				Optional:    true,
 				Sensitive:   true,
-				Description: "Static bearer token: org-admin with `org` set, platform-admin in operator mode. It expires and is never renewed: use client_credentials for a long run. May also be set via the XEMA_TOKEN environment variable.",
+				Description: "Static bearer token: org-admin with `org` set, platform-admin in operator mode. It expires and is never renewed: use refresh_token (a person) or client_credentials (a service principal) for a long run. May also be set via the XEMA_TOKEN environment variable.",
 			},
 			"client_id": schema.StringAttribute{
 				Optional:    true,
@@ -105,6 +110,19 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 				Optional:    true,
 				Sensitive:   true,
 				Description: "client_credentials mode: the service principal's client secret. May also be set via the XEMA_CLIENT_SECRET environment variable.",
+			},
+			"refresh_token": schema.StringAttribute{
+				Optional:    true,
+				Sensitive:   true,
+				Description: "refresh_token mode (a person's login): the refresh token the realm client issued to `xema login`. The provider exchanges it for an access token and exchanges again before that token expires, so a long apply outlives it; a refused exchange fails with an error asking for a new login. May also be set via the XEMA_REFRESH_TOKEN environment variable.",
+			},
+			"refresh_client_id": schema.StringAttribute{
+				Optional:    true,
+				Description: "refresh_token mode: the realm's public client the refresh token was issued to. May also be set via the XEMA_REFRESH_CLIENT_ID environment variable.",
+			},
+			"refresh_token_endpoint": schema.StringAttribute{
+				Optional:    true,
+				Description: "refresh_token mode: the OAuth token endpoint the refresh token is exchanged at. May also be set via the XEMA_REFRESH_TOKEN_ENDPOINT environment variable.",
 			},
 			"service_principal_id": schema.StringAttribute{
 				Optional:    true,
@@ -144,6 +162,10 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 		clientID:      resolve(cfg.ClientID, envClientID),
 		clientSecret:  resolve(cfg.ClientSecret, envClientSecret),
 		tokenEndpoint: resolve(cfg.TokenEndpoint, envTokenEndpoint),
+
+		refreshToken:         resolve(cfg.RefreshToken, envRefreshToken),
+		refreshClientID:      resolve(cfg.RefreshClientID, envRefreshClientID),
+		refreshTokenEndpoint: resolve(cfg.RefreshTokenEndpoint, envRefreshTokenEndpoint),
 
 		servicePrincipalID: resolve(cfg.ServicePrincipalID, envServicePrincipalID),
 		realm:              resolve(cfg.Realm, envRealm),

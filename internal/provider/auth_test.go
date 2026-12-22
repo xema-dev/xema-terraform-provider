@@ -21,6 +21,12 @@ func TestSelectAuthMode(t *testing.T) {
 		{name: "static token", in: authInputs{token: "tok"}, want: authModeStaticToken},
 		{name: "client_credentials", in: cc, want: authModeClientCredentials},
 		{name: "federated", in: fed, want: authModeFederated},
+		{name: "refresh_token", in: authInputs{refreshToken: "r", refreshClientID: "cli", refreshTokenEndpoint: "https://t/token"}, want: authModeRefreshLogin},
+		{
+			name:    "refresh_token without its client",
+			in:      authInputs{refreshToken: "r", refreshTokenEndpoint: "https://t/token"},
+			wantErr: []string{"incomplete refresh_token", "XEMA_REFRESH_CLIENT_ID"},
+		},
 		{name: "none", in: authInputs{}, wantErr: []string{"no credential", "XEMA_TOKEN", "XEMA_CLIENT_ID", "XEMA_CLIENT_SECRET", "XEMA_TOKEN_ENDPOINT"}},
 		{
 			name:    "static token and client_credentials",
