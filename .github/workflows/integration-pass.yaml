@@ -70,38 +70,44 @@ jobs:
           fi
           # shellcheck shell=bash
           # XEMA-19490: a git call that carries GITHUB_TOKEN never runs inside the checkout, whose .git/config (or a parent repo's) the build may have written (an http.proxy with
-          # sslVerify off would capture the header), and never through a git found on PATH. It runs from an empty directory in a CLEAN environment (`env -i`: a fixed PATH, an empty
-          # HOME, no system or global config; GIT_CONFIG_PARAMETERS, GIT_SSL_NO_VERIFY, GIT_EXEC_PATH and the rest of the step's env are not inherited), repository discovery stopped at
-          # that directory (GIT_CEILING_DIRECTORIES is its parent: no climbing to a planted /tmp/.git), /usr/bin/git and an explicit repository URL. The header is one GIT_CONFIG_* env
-          # entry, never argv. env -i also drops HTTPS_PROXY and http_proxy: a runner that needs a proxy to reach github.com fails here, loudly, and is never silently routed (fail closed).
+          # sslVerify off would capture the header), and never through a git found on PATH. It runs from an empty directory in a CLEAN environment (`/usr/bin/env -i`, by absolute path, so nothing of the step's environment survives into git: a fixed PATH, an empty
+          # HOME, no system config; GIT_CONFIG_PARAMETERS, GIT_SSL_NO_VERIFY, GIT_EXEC_PATH, exported functions, odd or readonly exports and the rest of the step's env are not inherited), repository discovery stopped at
+          # that directory (GIT_CEILING_DIRECTORIES is its parent: no climbing to a planted /tmp/.git), /usr/bin/git and an explicit repository URL. The header is never on a process's argv: the argv of env
+          # and of git carries names, paths and flags only. It is one line of a mode-0600 file made by this shell's builtins (umask 077, printf), named by GIT_CONFIG_GLOBAL, under RUNNER_TEMP (wiped per job; TMPDIR persists on a shared runner), removed when git returns and by a trap on EXIT, INT and TERM in the subshell (a file, not
+          # /dev/fd/N: git re-reads its config in each helper it starts, and a pipe or here-string is consumed by the first read). env -i also drops HTTPS_PROXY and http_proxy: a runner that needs a proxy to
+          # reach github.com fails here, loudly, and is never silently routed (fail closed).
           # NO git runs in the checkout at all, not even tokenless: git there would read the checkout's config, alternates (core.alternateRefsCommand) and hooks while the step's env, which
           # holds the token, is an ancestor's (`ps -E`, /proc/<pid>/environ), and env -i on git alone cannot hide that. The note is fetched into a fresh bare relay repo and read from the
           # relay (`--git-dir`, which needs no commit object). Needs GITHUB_TOKEN and GITHUB_REPOSITORY in the step's env.
-          isolated_git() { # isolated_git <empty dir> <auth> <git args...>
-            local dir="$1" auth="$2"; shift 2
-            ( cd "$dir" && env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$(dirname "$dir")" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
-              /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false "$@" )
+          isolated_git() { # isolated_git <empty dir> <auth, or empty for no header> <git args...>
+            # Only a call that carries a header makes a file (cfg) and a trap; a tokenless call has no file, no trap and nothing to remove: cfg stays empty and GIT_CONFIG_GLOBAL is /dev/null, which nothing ever removes.
+            local dir="$1" auth="$2" parent cfg="" status=0; shift 2
+            parent="$(dirname "$dir")"
+            local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
+            if [ -n "$auth" ]; then
+              cfg="$(umask 077; mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/isolated-git.XXXXXX")" || return 1
+              printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { rm -f "$cfg"; return 1; }
+            fi
+            clean=(/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$parent" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${cfg:-/dev/null}" GIT_TERMINAL_PROMPT=0 /usr/bin/git)
+            if [ -z "$cfg" ]; then
+              ( cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
+            else
+              # The subshell removes the header file on any exit and on INT and TERM (a cancel), as well as on return below: the file sits under RUNNER_TEMP, which the runner wipes per job (a shared /tmp persists), so a step
+              # stopped between the write and the removal leaves no token file for the next job.
+              ( trap 'rm -f "$cfg"' EXIT; trap 'rm -f "$cfg"; exit 130' INT; trap 'rm -f "$cfg"; exit 143' TERM
+                cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
+              rm -f "$cfg"
+            fi
+            return "$status"
           }
           isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+          # The candidate-ref lookup over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
           isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
             local empty
             isolated_auth; empty="$(mktemp -d)"
             ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { rmdir "$empty"; return 1; }
             rmdir "$empty"
           }
-          isolated_fetch_note() { # isolated_fetch_note <ref>: refs/notes/<ref> of this repository into a fresh bare relay repo (ISOLATED_RELAY, under ISOLATED_ROOT), never into the checkout
-            local ref="$1"
-            isolated_auth; ISOLATED_ROOT="$(mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
-            isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" init -q --bare --template= "$ISOLATED_RELAY" \
-              && isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" --git-dir="$ISOLATED_RELAY" fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" "+refs/notes/${ref}:refs/notes/${ref}" \
-              || { rm -rf "$ISOLATED_ROOT"; return 1; }
-          }
-          isolated_note_show() { # isolated_note_show <ref> <sha>: the note of <sha> (the noted commit, which the relay does not hold) read from the relay with no token and no checkout
-            ( cd "$ISOLATED_ROOT" && env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir="$ISOLATED_RELAY" notes --ref="$1" show "$2" )
-          }
-          isolated_relay_done() { [ -z "${ISOLATED_ROOT:-}" ] || rm -rf "$ISOLATED_ROOT"; ISOLATED_ROOT=; } # safe under set -u when no fetch ran
           isolated_ls_remote "refs/heads/${REF_NAME}" "refs/notes/${REF_NAME}"
           REFS="$ISOLATED_OUT"
           if [ -z "$REFS" ]; then
@@ -121,7 +127,7 @@ jobs:
           persist-credentials: false
       # XEMA-19017: a unit is graded for tokens and private keys before it can land, in every repository (a repository that lands only through land-queue has no other
       # scan), and before any of its code runs: the first step after the checkout of every first job. Only the commits of the range since the landing branch are scanned
-      # (a second or less; every commit is graded, a merge against the automatic re-merge of its parents (remerge), a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
+      # (a second or less; every commit is graded, a merge for what it adds over the automatic remerge of its parents (--diff-merges=remerge), a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
       # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
       # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. The landing branch must carry
       # .github/actions/gitleaks: a repository gets that copy (generate-copies --only integration-pass) on its landing branch before its workflow is rendered.
@@ -233,38 +239,44 @@ jobs:
           fi
           # shellcheck shell=bash
           # XEMA-19490: a git call that carries GITHUB_TOKEN never runs inside the checkout, whose .git/config (or a parent repo's) the build may have written (an http.proxy with
-          # sslVerify off would capture the header), and never through a git found on PATH. It runs from an empty directory in a CLEAN environment (`env -i`: a fixed PATH, an empty
-          # HOME, no system or global config; GIT_CONFIG_PARAMETERS, GIT_SSL_NO_VERIFY, GIT_EXEC_PATH and the rest of the step's env are not inherited), repository discovery stopped at
-          # that directory (GIT_CEILING_DIRECTORIES is its parent: no climbing to a planted /tmp/.git), /usr/bin/git and an explicit repository URL. The header is one GIT_CONFIG_* env
-          # entry, never argv. env -i also drops HTTPS_PROXY and http_proxy: a runner that needs a proxy to reach github.com fails here, loudly, and is never silently routed (fail closed).
+          # sslVerify off would capture the header), and never through a git found on PATH. It runs from an empty directory in a CLEAN environment (`/usr/bin/env -i`, by absolute path, so nothing of the step's environment survives into git: a fixed PATH, an empty
+          # HOME, no system config; GIT_CONFIG_PARAMETERS, GIT_SSL_NO_VERIFY, GIT_EXEC_PATH, exported functions, odd or readonly exports and the rest of the step's env are not inherited), repository discovery stopped at
+          # that directory (GIT_CEILING_DIRECTORIES is its parent: no climbing to a planted /tmp/.git), /usr/bin/git and an explicit repository URL. The header is never on a process's argv: the argv of env
+          # and of git carries names, paths and flags only. It is one line of a mode-0600 file made by this shell's builtins (umask 077, printf), named by GIT_CONFIG_GLOBAL, under RUNNER_TEMP (wiped per job; TMPDIR persists on a shared runner), removed when git returns and by a trap on EXIT, INT and TERM in the subshell (a file, not
+          # /dev/fd/N: git re-reads its config in each helper it starts, and a pipe or here-string is consumed by the first read). env -i also drops HTTPS_PROXY and http_proxy: a runner that needs a proxy to
+          # reach github.com fails here, loudly, and is never silently routed (fail closed).
           # NO git runs in the checkout at all, not even tokenless: git there would read the checkout's config, alternates (core.alternateRefsCommand) and hooks while the step's env, which
           # holds the token, is an ancestor's (`ps -E`, /proc/<pid>/environ), and env -i on git alone cannot hide that. The note is fetched into a fresh bare relay repo and read from the
           # relay (`--git-dir`, which needs no commit object). Needs GITHUB_TOKEN and GITHUB_REPOSITORY in the step's env.
-          isolated_git() { # isolated_git <empty dir> <auth> <git args...>
-            local dir="$1" auth="$2"; shift 2
-            ( cd "$dir" && env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$(dirname "$dir")" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
-              /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false "$@" )
+          isolated_git() { # isolated_git <empty dir> <auth, or empty for no header> <git args...>
+            # Only a call that carries a header makes a file (cfg) and a trap; a tokenless call has no file, no trap and nothing to remove: cfg stays empty and GIT_CONFIG_GLOBAL is /dev/null, which nothing ever removes.
+            local dir="$1" auth="$2" parent cfg="" status=0; shift 2
+            parent="$(dirname "$dir")"
+            local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
+            if [ -n "$auth" ]; then
+              cfg="$(umask 077; mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/isolated-git.XXXXXX")" || return 1
+              printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { rm -f "$cfg"; return 1; }
+            fi
+            clean=(/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$parent" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${cfg:-/dev/null}" GIT_TERMINAL_PROMPT=0 /usr/bin/git)
+            if [ -z "$cfg" ]; then
+              ( cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
+            else
+              # The subshell removes the header file on any exit and on INT and TERM (a cancel), as well as on return below: the file sits under RUNNER_TEMP, which the runner wipes per job (a shared /tmp persists), so a step
+              # stopped between the write and the removal leaves no token file for the next job.
+              ( trap 'rm -f "$cfg"' EXIT; trap 'rm -f "$cfg"; exit 130' INT; trap 'rm -f "$cfg"; exit 143' TERM
+                cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
+              rm -f "$cfg"
+            fi
+            return "$status"
           }
           isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+          # The candidate-ref lookup over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
           isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
             local empty
             isolated_auth; empty="$(mktemp -d)"
             ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { rmdir "$empty"; return 1; }
             rmdir "$empty"
           }
-          isolated_fetch_note() { # isolated_fetch_note <ref>: refs/notes/<ref> of this repository into a fresh bare relay repo (ISOLATED_RELAY, under ISOLATED_ROOT), never into the checkout
-            local ref="$1"
-            isolated_auth; ISOLATED_ROOT="$(mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
-            isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" init -q --bare --template= "$ISOLATED_RELAY" \
-              && isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" --git-dir="$ISOLATED_RELAY" fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" "+refs/notes/${ref}:refs/notes/${ref}" \
-              || { rm -rf "$ISOLATED_ROOT"; return 1; }
-          }
-          isolated_note_show() { # isolated_note_show <ref> <sha>: the note of <sha> (the noted commit, which the relay does not hold) read from the relay with no token and no checkout
-            ( cd "$ISOLATED_ROOT" && env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
-              /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir="$ISOLATED_RELAY" notes --ref="$1" show "$2" )
-          }
-          isolated_relay_done() { [ -z "${ISOLATED_ROOT:-}" ] || rm -rf "$ISOLATED_ROOT"; ISOLATED_ROOT=; } # safe under set -u when no fetch ran
           isolated_ls_remote "refs/heads/${REF_NAME}" "refs/notes/${REF_NAME}"
           REFS="$ISOLATED_OUT"
           if [ -z "$REFS" ]; then
@@ -284,7 +296,7 @@ jobs:
           persist-credentials: false
       # XEMA-19017: a unit is graded for tokens and private keys before it can land, in every repository (a repository that lands only through land-queue has no other
       # scan), and before any of its code runs: the first step after the checkout of every first job. Only the commits of the range since the landing branch are scanned
-      # (a second or less; every commit is graded, a merge against the automatic re-merge of its parents (remerge), a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
+      # (a second or less; every commit is graded, a merge for what it adds over the automatic remerge of its parents (--diff-merges=remerge), a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
       # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
       # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. The landing branch must carry
       # .github/actions/gitleaks: a repository gets that copy (generate-copies --only integration-pass) on its landing branch before its workflow is rendered.
