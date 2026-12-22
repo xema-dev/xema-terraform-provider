@@ -7,12 +7,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/xema-dev/xema-terraform-provider/internal/client"
 )
 
 // errFromDiags collapses error-level diagnostics into a single error so a
@@ -30,6 +33,16 @@ func errFromDiags(diags diag.Diagnostics) error {
 		out += "; " + m
 	}
 	return errors.New(out)
+}
+
+// warnRefusal reports a resource the service saved but did not put in effect.
+// The apply does not fail: the resource exists and belongs in state.
+func warnRefusal(diags *diag.Diagnostics, refusal *client.Refusal) {
+	if refusal == nil {
+		return
+	}
+	diags.AddWarning("Saved but refused", fmt.Sprintf("%s: %s. It is not in effect until the cause is fixed.",
+		refusal.Code, strings.TrimSuffix(refusal.Message, ".")))
 }
 
 // pathOf is a tiny wrapper to build an attribute path at the provider root.

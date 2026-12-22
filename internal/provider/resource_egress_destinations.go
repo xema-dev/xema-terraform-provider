@@ -162,6 +162,7 @@ func (r *egressDestinationsResource) write(ctx context.Context, plan *egressDest
 		addEgressError(diags, "Failed to write egress destinations", err)
 		return false
 	}
+	warnRefusal(diags, handle.Refusal)
 	res, err := r.client.Read(ctx, egressDestinationsKind, handle.PhysicalID)
 	if err != nil {
 		diags.AddError("Failed to read egress destinations after write", err.Error())

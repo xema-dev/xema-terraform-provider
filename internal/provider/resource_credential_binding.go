@@ -222,6 +222,7 @@ func (r *credentialBindingResource) Create(ctx context.Context, req resource.Cre
 		resp.Diagnostics.AddError("Failed to create credential binding", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	r.finish(ctx, &plan, handle.PhysicalID, &resp.Diagnostics, func(m *credentialBindingModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
 	})
@@ -269,10 +270,12 @@ func (r *credentialBindingResource) Update(ctx context.Context, req resource.Upd
 	// The secret travels only when the version moved: a re-apply never rotates.
 	rotate := !plan.SecretVersion.Equal(state.SecretVersion)
 	id := state.ID.ValueString()
-	if _, err := r.client.Update(ctx, credentialBindingKind, id, plan.toSpec(rotate)); err != nil {
+	updated, err := r.client.Update(ctx, credentialBindingKind, id, plan.toSpec(rotate))
+	if err != nil {
 		resp.Diagnostics.AddError("Failed to update credential binding", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, updated.Refusal)
 	plan.ID = state.ID
 	r.finish(ctx, &plan, id, &resp.Diagnostics, func(m *credentialBindingModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)

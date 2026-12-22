@@ -479,6 +479,7 @@ func (r *servicePrincipalResource) Create(ctx context.Context, req resource.Crea
 		resp.Diagnostics.AddError("Failed to create service principal", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	if plan.federated() {
 		r.finishFederatedCreate(ctx, plan, handle, resp)
 		return

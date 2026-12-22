@@ -241,6 +241,7 @@ func (r *biomeInstallResource) Create(ctx context.Context, req resource.CreateRe
 		resp.Diagnostics.AddError(biomeInstallFailure("Failed to create biome install", err, plan.AcceptPermissions))
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, biomeInstallKind, handle.PhysicalID)
@@ -297,6 +298,7 @@ func (r *biomeInstallResource) Update(ctx context.Context, req resource.UpdateRe
 		resp.Diagnostics.AddError(biomeInstallFailure("Failed to update biome install", err, plan.AcceptPermissions))
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	plan.applyReadback(res.Spec)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

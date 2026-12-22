@@ -169,6 +169,7 @@ func (r *providerResource) Create(ctx context.Context, req resource.CreateReques
 		resp.Diagnostics.AddError("Failed to create provider", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	// Read back to populate server-defaulted computed fields (auth_type,
@@ -218,6 +219,7 @@ func (r *providerResource) Update(ctx context.Context, req resource.UpdateReques
 		resp.Diagnostics.AddError("Failed to update provider", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	apiKey := plan.APIKey
 	plan.applyReadback(res.Spec)
 	plan.APIKey = apiKey

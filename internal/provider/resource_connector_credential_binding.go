@@ -241,6 +241,7 @@ func (r *connectorCredentialBindingResource) Create(ctx context.Context, req res
 		resp.Diagnostics.AddError("Failed to create connector credential binding", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	r.finish(ctx, &plan, handle.PhysicalID, &resp.Diagnostics, func(m *connectorCredentialBindingModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
 	})
@@ -300,10 +301,12 @@ func (r *connectorCredentialBindingResource) Update(ctx context.Context, req res
 		return
 	}
 	id := state.ID.ValueString()
-	if _, err := r.client.Update(ctx, credentialBindingKind, id, plan.toSpec(rotate)); err != nil {
+	updated, err := r.client.Update(ctx, credentialBindingKind, id, plan.toSpec(rotate))
+	if err != nil {
 		resp.Diagnostics.AddError("Failed to update connector credential binding", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, updated.Refusal)
 	plan.ID = state.ID
 	r.finish(ctx, &plan, id, &resp.Diagnostics, func(m *connectorCredentialBindingModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)

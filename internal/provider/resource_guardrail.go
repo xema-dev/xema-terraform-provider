@@ -390,6 +390,7 @@ func (r *guardrailResource) Create(ctx context.Context, req resource.CreateReque
 		addGuardrailError(&resp.Diagnostics, err, "Failed to create guardrail")
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, guardrailKind, handle.PhysicalID)
@@ -433,10 +434,12 @@ func (r *guardrailResource) Update(ctx context.Context, req resource.UpdateReque
 	}
 	plan.ID = state.ID
 
-	if _, err := r.client.Update(ctx, guardrailKind, state.ID.ValueString(), plan.toSpec()); err != nil {
+	updated, err := r.client.Update(ctx, guardrailKind, state.ID.ValueString(), plan.toSpec())
+	if err != nil {
 		addGuardrailError(&resp.Diagnostics, err, "Failed to update guardrail")
 		return
 	}
+	warnRefusal(&resp.Diagnostics, updated.Refusal)
 	res, err := r.client.Read(ctx, guardrailKind, state.ID.ValueString())
 	if err != nil {
 		addGuardrailError(&resp.Diagnostics, err, "Failed to read guardrail after update")

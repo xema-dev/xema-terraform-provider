@@ -240,6 +240,7 @@ func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, re
 		resp.Diagnostics.AddError("Failed to create organization", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 	if summary, detail, warn := ownerOutcomeWarning(handle.Owner); warn {
 		resp.Diagnostics.AddWarning(summary, detail)
@@ -305,6 +306,7 @@ func (r *orgResource) Update(ctx context.Context, req resource.UpdateRequest, re
 		resp.Diagnostics.AddError("Failed to update organization", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	plan.applyReadback(res.Spec)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

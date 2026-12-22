@@ -170,6 +170,7 @@ func (r *modelStrategyResource) Create(ctx context.Context, req resource.CreateR
 		resp.Diagnostics.AddError("Failed to create model strategy", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, modelStrategyKind, handle.PhysicalID)
@@ -231,6 +232,7 @@ func (r *modelStrategyResource) Update(ctx context.Context, req resource.UpdateR
 		resp.Diagnostics.AddError("Failed to update model strategy", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	if err := plan.applyReadback(ctx, res.Spec); err != nil {
 		resp.Diagnostics.AddError("Failed to map model strategy", err.Error())
 		return

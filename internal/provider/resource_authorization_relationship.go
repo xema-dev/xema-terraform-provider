@@ -290,6 +290,7 @@ func (r *authorizationRelationshipResource) Create(ctx context.Context, req reso
 		addRelationshipError(&resp.Diagnostics, err, "Failed to create authorization relationship")
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, authorizationRelationshipKind, handle.PhysicalID)

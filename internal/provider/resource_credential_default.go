@@ -131,6 +131,7 @@ func (r *credentialDefaultResource) Create(ctx context.Context, req resource.Cre
 		resp.Diagnostics.AddError("Failed to create credential default", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	res, err := r.client.Read(ctx, credentialDefaultKind, handle.PhysicalID)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to read credential default after create", err.Error())
@@ -167,10 +168,12 @@ func (r *credentialDefaultResource) Update(ctx context.Context, req resource.Upd
 		return
 	}
 	id := state.ID.ValueString()
-	if _, err := r.client.Update(ctx, credentialDefaultKind, id, plan.toSpec()); err != nil {
+	updated, err := r.client.Update(ctx, credentialDefaultKind, id, plan.toSpec())
+	if err != nil {
 		resp.Diagnostics.AddError("Failed to update credential default", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, updated.Refusal)
 	res, err := r.client.Read(ctx, credentialDefaultKind, id)
 	if err != nil {
 		resp.Diagnostics.AddError("Failed to read credential default after update", err.Error())

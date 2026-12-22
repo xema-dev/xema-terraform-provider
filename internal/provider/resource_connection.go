@@ -182,6 +182,7 @@ func (r *connectionResource) Create(ctx context.Context, req resource.CreateRequ
 		resp.Diagnostics.AddError("Failed to create connection", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	r.finish(ctx, &plan, handle.PhysicalID, &resp.Diagnostics, func(m *connectionModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
 	})
@@ -214,10 +215,12 @@ func (r *connectionResource) Update(ctx context.Context, req resource.UpdateRequ
 		return
 	}
 	id := state.ID.ValueString()
-	if _, err := r.client.Update(ctx, connectionKind, id, plan.toSpec()); err != nil {
+	updated, err := r.client.Update(ctx, connectionKind, id, plan.toSpec())
+	if err != nil {
 		resp.Diagnostics.AddError("Failed to update connection", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, updated.Refusal)
 	plan.ID = state.ID
 	r.finish(ctx, &plan, id, &resp.Diagnostics, func(m *connectionModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
