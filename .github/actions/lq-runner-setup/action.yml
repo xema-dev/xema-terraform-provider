@@ -57,14 +57,45 @@ runs:
           exit 1
         fi
         NOTE_REF="$REF_NAME"
-        # The header goes through GIT_CONFIG_* env, never argv, so `ps` on the host does not show it.
-        AUTH_B64="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"
-        echo "::add-mask::${AUTH_B64}"
-        GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" \
-          GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${AUTH_B64}" \
-          git fetch origin "refs/notes/${NOTE_REF}:refs/notes/${NOTE_REF}"
+        # The token fetch runs isolated from the checkout (snippets/isolated-git.sh, XEMA-19490): into a fresh bare relay repo, and the note is read from the relay: no git runs in the checkout.
+        # shellcheck shell=bash
+        # XEMA-19490: a git call that carries GITHUB_TOKEN never runs inside the checkout, whose .git/config (or a parent repo's) the build may have written (an http.proxy with
+        # sslVerify off would capture the header), and never through a git found on PATH. It runs from an empty directory in a CLEAN environment (`env -i`: a fixed PATH, an empty
+        # HOME, no system or global config; GIT_CONFIG_PARAMETERS, GIT_SSL_NO_VERIFY, GIT_EXEC_PATH and the rest of the step's env are not inherited), repository discovery stopped at
+        # that directory (GIT_CEILING_DIRECTORIES is its parent: no climbing to a planted /tmp/.git), /usr/bin/git and an explicit repository URL. The header is one GIT_CONFIG_* env
+        # entry, never argv. env -i also drops HTTPS_PROXY and http_proxy: a runner that needs a proxy to reach github.com fails here, loudly, and is never silently routed (fail closed).
+        # NO git runs in the checkout at all, not even tokenless: git there would read the checkout's config, alternates (core.alternateRefsCommand) and hooks while the step's env, which
+        # holds the token, is an ancestor's (`ps -E`, /proc/<pid>/environ), and env -i on git alone cannot hide that. The note is fetched into a fresh bare relay repo and read from the
+        # relay (`--git-dir`, which needs no commit object). Needs GITHUB_TOKEN and GITHUB_REPOSITORY in the step's env.
+        isolated_git() { # isolated_git <empty dir> <auth> <git args...>
+          local dir="$1" auth="$2"; shift 2
+          ( cd "$dir" && env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$(dirname "$dir")" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+            GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="http.https://github.com/.extraheader" GIT_CONFIG_VALUE_0="AUTHORIZATION: basic ${auth}" \
+            /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false "$@" )
+        }
+        isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+        isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
+          local empty
+          isolated_auth; empty="$(mktemp -d)"
+          ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { rmdir "$empty"; return 1; }
+          rmdir "$empty"
+        }
+        isolated_fetch_note() { # isolated_fetch_note <ref>: refs/notes/<ref> of this repository into a fresh bare relay repo (ISOLATED_RELAY, under ISOLATED_ROOT), never into the checkout
+          local ref="$1"
+          isolated_auth; ISOLATED_ROOT="$(mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
+          isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" init -q --bare --template= "$ISOLATED_RELAY" \
+            && isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" --git-dir="$ISOLATED_RELAY" fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" "+refs/notes/${ref}:refs/notes/${ref}" \
+            || { rm -rf "$ISOLATED_ROOT"; return 1; }
+        }
+        isolated_note_show() { # isolated_note_show <ref> <sha>: the note of <sha> (the noted commit, which the relay does not hold) read from the relay with no token and no checkout
+          ( cd "$ISOLATED_ROOT" && env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_TERMINAL_PROMPT=0 \
+            /usr/bin/git -c core.hooksPath=/dev/null -c core.fsmonitor=false --git-dir="$ISOLATED_RELAY" notes --ref="$1" show "$2" )
+        }
+        isolated_relay_done() { [ -z "${ISOLATED_ROOT:-}" ] || rm -rf "$ISOLATED_ROOT"; ISOLATED_ROOT=; } # safe under set -u when no fetch ran
+        isolated_fetch_note "$NOTE_REF"
         # node prints the value only when the WHOLE string is 40 lowercase hex, else nothing.
-        TOOLS_SHA="$(git notes --ref="${NOTE_REF}" show "$GITHUB_SHA" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const v=JSON.parse(d).toolsSha;if(typeof v==="string"&&/^[0-9a-f]{40}$/.test(v))process.stdout.write(v)}catch{}})' || true)"
+        TOOLS_SHA="$(isolated_note_show "$NOTE_REF" "$GITHUB_SHA" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const v=JSON.parse(d).toolsSha;if(typeof v==="string"&&/^[0-9a-f]{40}$/.test(v))process.stdout.write(v)}catch{}})' || true)"
+        isolated_relay_done
         if [[ ! "$TOOLS_SHA" =~ ^[0-9a-f]{40}$ ]]; then
           echo "::error::git note ref ${NOTE_REF} on ${GITHUB_SHA} has no toolsSha field of exactly 40 lowercase hex"
           exit 1

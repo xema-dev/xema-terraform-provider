@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // GENERATED from tooling/ci/ci-parallelism.mjs
-// source-sha256: 5738421e2e00e1b5074d46b52f13209717be24cf81ed0a95c370c8fcc4c2cc58
+// source-sha256: feb400359303a7224f24e6bf77f60382a675bda57d078769574b41d277f827ae
 // CI parallelism derived from the runner's REAL limits, not hand-picked per repo.
 //
 // This is the ONE canonical source. It is generated verbatim into each adopting
@@ -45,7 +45,7 @@ export const Mode = Object.freeze({
 });
 
 const SAMPLE_INTERVAL_MS = 5000;
-// The sampler's own bound: it cannot outlive a job (the report step stops the pid the sampler step wrote, test-lane.yaml.tmpl).
+// The sampler's own bound: it ends with the lane step that started it (that step's EXIT trap, integration-pass/snippets/sampler.sh), so a cancel never leaves it behind.
 const SAMPLE_MAX_MS = 6 * 60 * 60 * 1000;
 const SAMPLE_FILE_ENV = 'XEMA_CI_SAMPLE_FILE';
 
@@ -463,7 +463,13 @@ export function describeSample(readFile, file) {
 }
 
 function runSampler(file) {
+  // A lane step starts its own sampler and ends it with the step, so a later step's sampler continues the peak the earlier one left in the file.
   let peak = { anon: 0, maxRss: 0, workers: 0 };
+  try {
+    peak = parseSample(readFileSync(file, 'utf8'));
+  } catch {
+    // no earlier sample (or an unreadable one): a fresh peak
+  }
   const deadline = Date.now() + SAMPLE_MAX_MS;
   const tick = () => {
     try {
