@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -168,7 +169,7 @@ func TestPublicExposureRequestCarriesTheOrgHeader(t *testing.T) {
 	r := &publicExposureResource{}
 	r.Configure(ctx, resource.ConfigureRequest{ProviderData: cfgResp.ResourceData}, &resource.ConfigureResponse{})
 	plan := publicExposureModel{Entries: []publicExposureEntryModel{}}
-	var diags testDiags
+	var diags diag.Diagnostics
 	if !r.write(ctx, &plan, &diags) {
 		t.Fatalf("write failed: %v", diags)
 	}
@@ -182,11 +183,6 @@ func TestPublicExposureRequestCarriesTheOrgHeader(t *testing.T) {
 		}
 	}
 }
-
-// testDiags collects errors from write, which takes any AddError sink.
-type testDiags []string
-
-func (d *testDiags) AddError(summary, detail string) { *d = append(*d, summary+": "+detail) }
 
 func TestPublicExposureEmptyListsStayEmpty(t *testing.T) {
 	spec := map[string]any{"entries": []any{
