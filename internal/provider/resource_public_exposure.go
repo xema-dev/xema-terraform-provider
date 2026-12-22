@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -149,14 +150,13 @@ func (m *publicExposureModel) applyReadback(res *client.Resource) error {
 
 // write sends the declared document (create and update are the same replace
 // upstream) and stores the read-back, so state is what the setting holds.
-func (r *publicExposureResource) write(ctx context.Context, plan *publicExposureModel, diags interface {
-	AddError(summary, detail string)
-}) bool {
+func (r *publicExposureResource) write(ctx context.Context, plan *publicExposureModel, diags *diag.Diagnostics) bool {
 	handle, err := r.client.Create(ctx, publicExposureKind, plan.toSpec())
 	if err != nil {
 		diags.AddError("Failed to write public exposure", err.Error())
 		return false
 	}
+	warnRefusal(diags, handle.Refusal)
 	res, err := r.client.Read(ctx, publicExposureKind, handle.PhysicalID)
 	if err != nil {
 		diags.AddError("Failed to read public exposure after write", err.Error())

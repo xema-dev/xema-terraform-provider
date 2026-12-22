@@ -93,6 +93,7 @@ func (r *orgModelDefaultResource) Create(ctx context.Context, req resource.Creat
 		resp.Diagnostics.AddError("Failed to set org model default", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, orgModelDefaultKind, handle.PhysicalID)
@@ -136,6 +137,7 @@ func (r *orgModelDefaultResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.AddError("Failed to update org model default", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	plan.applyReadback(res.Spec)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

@@ -9,6 +9,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -125,9 +126,7 @@ func (m *orgSettingModel) applyReadback(res *client.Resource) {
 
 // write states the value (create and update are the same PUT upstream) and
 // stores the read-back.
-func (r *orgSettingResource) write(ctx context.Context, plan *orgSettingModel, update bool, diags interface {
-	AddError(summary, detail string)
-}) bool {
+func (r *orgSettingResource) write(ctx context.Context, plan *orgSettingModel, update bool, diags *diag.Diagnostics) bool {
 	spec, err := plan.toSpec()
 	if err != nil {
 		diags.AddError("Invalid org setting", err.Error())
@@ -136,16 +135,19 @@ func (r *orgSettingResource) write(ctx context.Context, plan *orgSettingModel, u
 	id := plan.Key.ValueString()
 	if update {
 		delete(spec, "key")
-		if _, err := r.client.Update(ctx, orgSettingKind, id, spec); err != nil {
+		updated, err := r.client.Update(ctx, orgSettingKind, id, spec)
+		if err != nil {
 			diags.AddError("Failed to update org setting", err.Error())
 			return false
 		}
+		warnRefusal(diags, updated.Refusal)
 	} else {
 		handle, err := r.client.Create(ctx, orgSettingKind, spec)
 		if err != nil {
 			diags.AddError("Failed to create org setting", err.Error())
 			return false
 		}
+		warnRefusal(diags, handle.Refusal)
 		id = handle.PhysicalID
 	}
 	res, err := r.client.Read(ctx, orgSettingKind, id)

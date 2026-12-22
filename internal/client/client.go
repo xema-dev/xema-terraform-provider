@@ -121,6 +121,14 @@ type Handle struct {
 	// Owner is the org create's answer for the requested first owner (org kind
 	// only); absent when no owner was requested.
 	Owner *OrgOwnerOutcome `json:"owner,omitempty"`
+	// Refusal is present only on a create/update answer.
+	Refusal *Refusal `json:"refusal,omitempty"`
+}
+
+// Refusal says why the service saved a resource but did not put it in effect.
+type Refusal struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // OrgOwnerOutcome is how an org's requested first owner was applied: Outcome
@@ -146,6 +154,9 @@ type Resource struct {
 	// Status is the read-only, service-reported state of a kind that has one
 	// (absent for kinds that do not); it is never part of the declared spec.
 	Status map[string]any `json:"status,omitempty"`
+	// Refusal is present only on a create/update answer; a plain read carries
+	// none.
+	Refusal *Refusal `json:"refusal,omitempty"`
 }
 
 // APIError is a non-2xx response from the control plane. The Code/Message are

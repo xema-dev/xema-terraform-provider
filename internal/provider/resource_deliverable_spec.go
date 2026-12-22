@@ -269,6 +269,7 @@ func (r *deliverableSpecResource) Create(ctx context.Context, req resource.Creat
 		resp.Diagnostics.AddError("Failed to create deliverable spec", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, deliverableSpecKind, handle.PhysicalID)
@@ -323,6 +324,7 @@ func (r *deliverableSpecResource) Update(ctx context.Context, req resource.Updat
 		resp.Diagnostics.AddError("Failed to update deliverable spec", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	if err := plan.applyReadback(ctx, res.Spec); err != nil {
 		resp.Diagnostics.AddError("Failed to map deliverable spec", err.Error())
 		return

@@ -550,6 +550,7 @@ func (r *authorizationBindingResource) Create(ctx context.Context, req resource.
 		addBindingError(&resp.Diagnostics, err, "Failed to create authorization binding", bindingTargetField[plan.TargetKind.ValueString()])
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, authorizationBindingKind, handle.PhysicalID)

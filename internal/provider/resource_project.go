@@ -169,6 +169,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 		resp.Diagnostics.AddError("Failed to create project", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 	if key != "" && handle.ManagedKey != key {
 		resp.Diagnostics.AddError("Project created without its managed key",
@@ -190,6 +191,7 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 				fmt.Sprintf("project %s already held managed key %q; setting its name and description failed: %s", handle.PhysicalID, key, err.Error()))
 			return
 		}
+		warnRefusal(&resp.Diagnostics, res.Refusal)
 	}
 	if adopted {
 		resp.Diagnostics.AddWarning("Adopted an existing project",
@@ -237,6 +239,7 @@ func (r *projectResource) Update(ctx context.Context, req resource.UpdateRequest
 		resp.Diagnostics.AddError("Failed to update project", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	plan.fromResource(res)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

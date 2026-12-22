@@ -211,6 +211,7 @@ func (r *skillResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.AddError("Failed to create skill", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, skillKind, handle.PhysicalID)
@@ -265,6 +266,7 @@ func (r *skillResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.AddError("Failed to update skill", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	if err := plan.applyReadback(ctx, res.Spec); err != nil {
 		resp.Diagnostics.AddError("Failed to map skill", err.Error())
 		return

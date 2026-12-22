@@ -279,6 +279,7 @@ func (r *directoryBindingResource) Create(ctx context.Context, req resource.Crea
 		resp.Diagnostics.AddError("Failed to set directory binding", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, directoryBindingKind, handle.PhysicalID)
@@ -322,6 +323,7 @@ func (r *directoryBindingResource) Update(ctx context.Context, req resource.Upda
 		resp.Diagnostics.AddError("Failed to update directory binding", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	plan.applyReadback(res)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }

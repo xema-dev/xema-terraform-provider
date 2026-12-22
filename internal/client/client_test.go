@@ -532,3 +532,47 @@ func TestDeleteNotFoundIsReportedAsNotFound(t *testing.T) {
 		t.Errorf("a wrapped 404 must still be a not-found")
 	}
 }
+
+func TestCreateAndUpdateDecodeARefusal(t *testing.T) {
+	refused := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		answer := map[string]any{"kind": "agent", "physicalId": "a-1", "managedKey": "demo"}
+		if refused {
+			answer["refusal"] = map[string]any{"code": "AGENT_REFUSED", "message": "no model resolves"}
+		}
+		writeData(w, answer)
+	}))
+	defer srv.Close()
+
+	c := New(srv.URL, "org-1", "tok", srv.Client())
+	ctx := context.Background()
+	want := Refusal{Code: "AGENT_REFUSED", Message: "no model resolves"}
+
+	h, err := c.Create(ctx, "agent", map[string]any{})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if h.Refusal == nil || *h.Refusal != want {
+		t.Errorf("create refusal = %+v, want %+v", h.Refusal, want)
+	}
+	res, err := c.Update(ctx, "agent", "a-1", map[string]any{})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if res.Refusal == nil || *res.Refusal != want {
+		t.Errorf("update refusal = %+v, want %+v", res.Refusal, want)
+	}
+
+	refused = false
+	h, err = c.Create(ctx, "agent", map[string]any{})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	res, err = c.Update(ctx, "agent", "a-1", map[string]any{})
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if h.Refusal != nil || res.Refusal != nil {
+		t.Errorf("an answer without a refusal decodes nil, got %+v and %+v", h.Refusal, res.Refusal)
+	}
+}

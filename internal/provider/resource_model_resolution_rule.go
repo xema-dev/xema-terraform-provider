@@ -154,6 +154,7 @@ func (r *modelResolutionRuleResource) Create(ctx context.Context, req resource.C
 		resp.Diagnostics.AddError("Failed to create model resolution rule", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, handle.Refusal)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, modelResolutionRuleKind, handle.PhysicalID)
@@ -208,6 +209,7 @@ func (r *modelResolutionRuleResource) Update(ctx context.Context, req resource.U
 		resp.Diagnostics.AddError("Failed to update model resolution rule", err.Error())
 		return
 	}
+	warnRefusal(&resp.Diagnostics, res.Refusal)
 	if err := plan.applyReadback(ctx, res.Spec); err != nil {
 		resp.Diagnostics.AddError("Failed to map model resolution rule", err.Error())
 		return
