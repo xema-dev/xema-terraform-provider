@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	fwprovider "github.com/hashicorp/terraform-plugin-framework/provider"
+	fwschema "github.com/hashicorp/terraform-plugin-framework/provider/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -43,6 +44,20 @@ func fakeControlPlane(t *testing.T, calls *[]recordedCall) *httptest.Server {
 	return srv
 }
 
+// providerConfigValue builds a provider config from the schema: every attribute
+// is null unless set, so a schema addition never breaks a test's config.
+func providerConfigValue(ctx context.Context, sch fwschema.Schema, set map[string]tftypes.Value) tftypes.Value {
+	obj := sch.Type().TerraformType(ctx).(tftypes.Object)
+	vals := make(map[string]tftypes.Value, len(obj.AttributeTypes))
+	for name, typ := range obj.AttributeTypes {
+		vals[name] = tftypes.NewValue(typ, nil)
+	}
+	for name, v := range set {
+		vals[name] = v
+	}
+	return tftypes.NewValue(obj, vals)
+}
+
 // configureProvider runs the real provider Configure with an optional org.
 func configureProvider(t *testing.T, endpoint string, org tftypes.Value) *fwprovider.ConfigureResponse {
 	t.Helper()
@@ -63,19 +78,11 @@ func configureProvider(t *testing.T, endpoint string, org tftypes.Value) *fwprov
 	p.Schema(ctx, fwprovider.SchemaRequest{}, &sch)
 	cfg := tfsdk.Config{
 		Schema: sch.Schema,
-		Raw: tftypes.NewValue(sch.Schema.Type().TerraformType(ctx), map[string]tftypes.Value{
+		Raw: providerConfigValue(ctx, sch.Schema, map[string]tftypes.Value{
 			"endpoint":     tftypes.NewValue(tftypes.String, endpoint),
 			"org":          org,
 			"token":        tftypes.NewValue(tftypes.String, "tok"),
 			"api_base_url": tftypes.NewValue(tftypes.String, apiBase),
-
-			"client_id":      tftypes.NewValue(tftypes.String, nil),
-			"client_secret":  tftypes.NewValue(tftypes.String, nil),
-			"token_endpoint": tftypes.NewValue(tftypes.String, nil),
-
-			"service_principal_id": tftypes.NewValue(tftypes.String, nil),
-			"realm":                tftypes.NewValue(tftypes.String, nil),
-			"oidc_audience":        tftypes.NewValue(tftypes.String, nil),
 		}),
 	}
 	resp := &fwprovider.ConfigureResponse{}
