@@ -53,8 +53,8 @@ jobs:
       # A run for a candidate that already finished (landed, withdrawn or replaced: land-queue deleted its branch and its notes ref) has nothing to verify and is
       # no red for anybody: this first step prints one line and every later step of the job is skipped, so the run ends successful (XEMA-19006; XEMA-19017: a step of
       # the job's own, not a job of its own, so no second runner is picked up). Only both refs gone says finished; a candidate whose branch is still there but
-      # whose note is missing stays a failure of the runner setup. The refs are read with `git ls-remote` and no checkout, the token through GIT_CONFIG_* env and
-      # never argv, from an empty directory with no git config and /usr/bin/git (snippets/isolated-git.sh, XEMA-19490), as the runner setup reads the note.
+      # whose note is missing stays a failure of the runner setup. The refs are read with `git ls-remote` and no checkout, the token in a mode-0600 RUNNER_TEMP file named by GIT_CONFIG_GLOBAL (removed on exit) and
+      # never argv, from an empty directory under a clean `/usr/bin/env -i` and /usr/bin/git (snippets/isolated-git.sh, XEMA-19490), as the runner setup reads the note.
       - name: Look for the candidate's refs
         id: gate
         # No checkout yet, so the workflow default working-directory does not exist on the runner; runner.temp always does.
@@ -82,11 +82,12 @@ jobs:
           isolated_git() { # isolated_git <empty dir> <auth, or empty for no header> <git args...>
             # Only a call that carries a header makes a file (cfg) and a trap; a tokenless call has no file, no trap and nothing to remove: cfg stays empty and GIT_CONFIG_GLOBAL is /dev/null, which nothing ever removes.
             local dir="$1" auth="$2" parent cfg="" status=0; shift 2
-            parent="$(dirname "$dir")"
+            parent="$(/usr/bin/dirname "$dir")"
             local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
             if [ -n "$auth" ]; then
-              cfg="$(umask 077; mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/isolated-git.XXXXXX")" || return 1
-              printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { rm -f "$cfg"; return 1; }
+              if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else"; return 1; fi
+              cfg="$(umask 077; /usr/bin/mktemp "${RUNNER_TEMP}/isolated-git.XXXXXX")" || return 1
+              printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { /bin/rm -f "$cfg"; return 1; }
             fi
             clean=(/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$parent" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${cfg:-/dev/null}" GIT_TERMINAL_PROMPT=0 /usr/bin/git)
             if [ -z "$cfg" ]; then
@@ -94,19 +95,19 @@ jobs:
             else
               # The subshell removes the header file on any exit and on INT and TERM (a cancel), as well as on return below: the file sits under RUNNER_TEMP, which the runner wipes per job (a shared /tmp persists), so a step
               # stopped between the write and the removal leaves no token file for the next job.
-              ( trap 'rm -f "$cfg"' EXIT; trap 'rm -f "$cfg"; exit 130' INT; trap 'rm -f "$cfg"; exit 143' TERM
+              ( trap '/bin/rm -f "$cfg"' EXIT; trap '/bin/rm -f "$cfg"; exit 130' INT; trap '/bin/rm -f "$cfg"; exit 143' TERM
                 cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
-              rm -f "$cfg"
+              /bin/rm -f "$cfg"
             fi
             return "$status"
           }
-          isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+          isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
           # The candidate-ref lookup over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
           isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
             local empty
-            isolated_auth; empty="$(mktemp -d)"
-            ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { rmdir "$empty"; return 1; }
-            rmdir "$empty"
+            isolated_auth; empty="$(/usr/bin/mktemp -d)"
+            ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { /bin/rmdir "$empty"; return 1; }
+            /bin/rmdir "$empty"
           }
           isolated_ls_remote "refs/heads/${REF_NAME}" "refs/notes/${REF_NAME}"
           REFS="$ISOLATED_OUT"
@@ -222,8 +223,8 @@ jobs:
       # A run for a candidate that already finished (landed, withdrawn or replaced: land-queue deleted its branch and its notes ref) has nothing to verify and is
       # no red for anybody: this first step prints one line and every later step of the job is skipped, so the run ends successful (XEMA-19006; XEMA-19017: a step of
       # the job's own, not a job of its own, so no second runner is picked up). Only both refs gone says finished; a candidate whose branch is still there but
-      # whose note is missing stays a failure of the runner setup. The refs are read with `git ls-remote` and no checkout, the token through GIT_CONFIG_* env and
-      # never argv, from an empty directory with no git config and /usr/bin/git (snippets/isolated-git.sh, XEMA-19490), as the runner setup reads the note.
+      # whose note is missing stays a failure of the runner setup. The refs are read with `git ls-remote` and no checkout, the token in a mode-0600 RUNNER_TEMP file named by GIT_CONFIG_GLOBAL (removed on exit) and
+      # never argv, from an empty directory under a clean `/usr/bin/env -i` and /usr/bin/git (snippets/isolated-git.sh, XEMA-19490), as the runner setup reads the note.
       - name: Look for the candidate's refs
         id: gate
         # No checkout yet, so the workflow default working-directory does not exist on the runner; runner.temp always does.
@@ -251,11 +252,12 @@ jobs:
           isolated_git() { # isolated_git <empty dir> <auth, or empty for no header> <git args...>
             # Only a call that carries a header makes a file (cfg) and a trap; a tokenless call has no file, no trap and nothing to remove: cfg stays empty and GIT_CONFIG_GLOBAL is /dev/null, which nothing ever removes.
             local dir="$1" auth="$2" parent cfg="" status=0; shift 2
-            parent="$(dirname "$dir")"
+            parent="$(/usr/bin/dirname "$dir")"
             local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
             if [ -n "$auth" ]; then
-              cfg="$(umask 077; mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/isolated-git.XXXXXX")" || return 1
-              printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { rm -f "$cfg"; return 1; }
+              if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else"; return 1; fi
+              cfg="$(umask 077; /usr/bin/mktemp "${RUNNER_TEMP}/isolated-git.XXXXXX")" || return 1
+              printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { /bin/rm -f "$cfg"; return 1; }
             fi
             clean=(/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$parent" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${cfg:-/dev/null}" GIT_TERMINAL_PROMPT=0 /usr/bin/git)
             if [ -z "$cfg" ]; then
@@ -263,19 +265,19 @@ jobs:
             else
               # The subshell removes the header file on any exit and on INT and TERM (a cancel), as well as on return below: the file sits under RUNNER_TEMP, which the runner wipes per job (a shared /tmp persists), so a step
               # stopped between the write and the removal leaves no token file for the next job.
-              ( trap 'rm -f "$cfg"' EXIT; trap 'rm -f "$cfg"; exit 130' INT; trap 'rm -f "$cfg"; exit 143' TERM
+              ( trap '/bin/rm -f "$cfg"' EXIT; trap '/bin/rm -f "$cfg"; exit 130' INT; trap '/bin/rm -f "$cfg"; exit 143' TERM
                 cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
-              rm -f "$cfg"
+              /bin/rm -f "$cfg"
             fi
             return "$status"
           }
-          isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+          isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
           # The candidate-ref lookup over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
           isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
             local empty
-            isolated_auth; empty="$(mktemp -d)"
-            ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { rmdir "$empty"; return 1; }
-            rmdir "$empty"
+            isolated_auth; empty="$(/usr/bin/mktemp -d)"
+            ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { /bin/rmdir "$empty"; return 1; }
+            /bin/rmdir "$empty"
           }
           isolated_ls_remote "refs/heads/${REF_NAME}" "refs/notes/${REF_NAME}"
           REFS="$ISOLATED_OUT"

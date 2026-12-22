@@ -72,11 +72,12 @@ runs:
         isolated_git() { # isolated_git <empty dir> <auth, or empty for no header> <git args...>
           # Only a call that carries a header makes a file (cfg) and a trap; a tokenless call has no file, no trap and nothing to remove: cfg stays empty and GIT_CONFIG_GLOBAL is /dev/null, which nothing ever removes.
           local dir="$1" auth="$2" parent cfg="" status=0; shift 2
-          parent="$(dirname "$dir")"
+          parent="$(/usr/bin/dirname "$dir")"
           local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
           if [ -n "$auth" ]; then
-            cfg="$(umask 077; mktemp "${RUNNER_TEMP:-${TMPDIR:-/tmp}}/isolated-git.XXXXXX")" || return 1
-            printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { rm -f "$cfg"; return 1; }
+            if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else"; return 1; fi
+            cfg="$(umask 077; /usr/bin/mktemp "${RUNNER_TEMP}/isolated-git.XXXXXX")" || return 1
+            printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { /bin/rm -f "$cfg"; return 1; }
           fi
           clean=(/usr/bin/env -i PATH=/usr/bin:/bin HOME=/nonexistent XDG_CONFIG_HOME=/nonexistent LANG=C GIT_CEILING_DIRECTORIES="$parent" GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL="${cfg:-/dev/null}" GIT_TERMINAL_PROMPT=0 /usr/bin/git)
           if [ -z "$cfg" ]; then
@@ -84,25 +85,25 @@ runs:
           else
             # The subshell removes the header file on any exit and on INT and TERM (a cancel), as well as on return below: the file sits under RUNNER_TEMP, which the runner wipes per job (a shared /tmp persists), so a step
             # stopped between the write and the removal leaves no token file for the next job.
-            ( trap 'rm -f "$cfg"' EXIT; trap 'rm -f "$cfg"; exit 130' INT; trap 'rm -f "$cfg"; exit 143' TERM
+            ( trap '/bin/rm -f "$cfg"' EXIT; trap '/bin/rm -f "$cfg"; exit 130' INT; trap '/bin/rm -f "$cfg"; exit 143' TERM
               cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
-            rm -f "$cfg"
+            /bin/rm -f "$cfg"
           fi
           return "$status"
         }
-        isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | base64 | tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+        isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
         # The note fetch and read over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
         isolated_fetch_note() { # isolated_fetch_note <ref>: refs/notes/<ref> of this repository into a fresh bare relay repo (ISOLATED_RELAY, under ISOLATED_ROOT), never into the checkout
           local ref="$1"
-          isolated_auth; ISOLATED_ROOT="$(mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
-          isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" init -q --bare --template= "$ISOLATED_RELAY" \
+          isolated_auth; ISOLATED_ROOT="$(/usr/bin/mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
+          isolated_git "$ISOLATED_ROOT" "" init -q --bare --template= "$ISOLATED_RELAY" \
             && isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" --git-dir="$ISOLATED_RELAY" fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" "+refs/notes/${ref}:refs/notes/${ref}" \
-            || { rm -rf "$ISOLATED_ROOT"; return 1; }
+            || { /bin/rm -rf "$ISOLATED_ROOT"; return 1; }
         }
         isolated_note_show() { # isolated_note_show <ref> <sha>: the note of <sha> (the noted commit, which the relay does not hold) read from the relay with no token and no checkout
           isolated_git "$ISOLATED_ROOT" "" --git-dir="$ISOLATED_RELAY" notes --ref="$1" show "$2"
         }
-        isolated_relay_done() { [ -z "${ISOLATED_ROOT:-}" ] || rm -rf "$ISOLATED_ROOT"; ISOLATED_ROOT=; } # safe under set -u when no fetch ran
+        isolated_relay_done() { [ -z "${ISOLATED_ROOT:-}" ] || /bin/rm -rf "$ISOLATED_ROOT"; ISOLATED_ROOT=; } # safe under set -u when no fetch ran
         isolated_fetch_note "$NOTE_REF"
         # node prints the value only when the WHOLE string is 40 lowercase hex, else nothing.
         TOOLS_SHA="$(isolated_note_show "$NOTE_REF" "$GITHUB_SHA" | node -e 'let d="";process.stdin.on("data",c=>d+=c).on("end",()=>{try{const v=JSON.parse(d).toolsSha;if(typeof v==="string"&&/^[0-9a-f]{40}$/.test(v))process.stdout.write(v)}catch{}})' || true)"
