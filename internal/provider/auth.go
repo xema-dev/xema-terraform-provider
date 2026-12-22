@@ -18,6 +18,10 @@ const (
 	envClientSecret  = "XEMA_CLIENT_SECRET"
 	envTokenEndpoint = "XEMA_TOKEN_ENDPOINT"
 
+	envRefreshToken         = "XEMA_REFRESH_TOKEN"
+	envRefreshClientID      = "XEMA_REFRESH_CLIENT_ID"
+	envRefreshTokenEndpoint = "XEMA_REFRESH_TOKEN_ENDPOINT"
+
 	envServicePrincipalID = "XEMA_SERVICE_PRINCIPAL_ID"
 	envRealm              = "XEMA_REALM"
 	envOIDCAudience       = "XEMA_OIDC_AUDIENCE"
@@ -29,6 +33,7 @@ type authMode string
 const (
 	authModeStaticToken       authMode = "static token"
 	authModeClientCredentials authMode = "client_credentials"
+	authModeRefreshLogin      authMode = "refresh_token"
 	authModeFederated         authMode = "federated"
 )
 
@@ -39,6 +44,10 @@ type authInputs struct {
 	clientID      string
 	clientSecret  string
 	tokenEndpoint string
+
+	refreshToken         string
+	refreshClientID      string
+	refreshTokenEndpoint string
 
 	servicePrincipalID string
 	realm              string
@@ -66,6 +75,11 @@ func (in authInputs) specs() []authModeSpec {
 			{in.clientID, "`client_id` / " + envClientID},
 			{in.clientSecret, "`client_secret` / " + envClientSecret},
 			{in.tokenEndpoint, "`token_endpoint` / " + envTokenEndpoint},
+		}},
+		{authModeRefreshLogin, []authInput{
+			{in.refreshToken, "`refresh_token` / " + envRefreshToken},
+			{in.refreshClientID, "`refresh_client_id` / " + envRefreshClientID},
+			{in.refreshTokenEndpoint, "`refresh_token_endpoint` / " + envRefreshTokenEndpoint},
 		}},
 		{authModeFederated, []authInput{
 			{in.servicePrincipalID, "`service_principal_id` / " + envServicePrincipalID},
@@ -132,6 +146,12 @@ func (in authInputs) tokenSource(mode authMode, apiBaseURL string, getenv func(s
 			ClientID:      in.clientID,
 			ClientSecret:  in.clientSecret,
 			TokenEndpoint: in.tokenEndpoint,
+		}, nil)
+	case authModeRefreshLogin:
+		return client.NewRefreshLoginSource(client.RefreshLoginConfig{
+			ClientID:      in.refreshClientID,
+			RefreshToken:  in.refreshToken,
+			TokenEndpoint: in.refreshTokenEndpoint,
 		}, nil)
 	case authModeFederated:
 		if apiBaseURL == "" {

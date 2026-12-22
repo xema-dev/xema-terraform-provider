@@ -31,6 +31,7 @@ Authenticate in exactly one way, each by its complete set of inputs. None, a par
 set or several modes is a configuration error that names the variables.
 
 - **Static token**: `token` / `XEMA_TOKEN`. The token is used as is and is never renewed.
+- **refresh_token** (a person's login): `refresh_token`, `refresh_client_id`, `refresh_token_endpoint` (or `XEMA_REFRESH_TOKEN`, `XEMA_REFRESH_CLIENT_ID`, `XEMA_REFRESH_TOKEN_ENDPOINT`). The refresh token `xema login` stored (the realm client needs `offline_access`) is exchanged for an access token before every expiry, so a long apply outlives it. A refused exchange fails and asks for a new login.
 - **client_credentials**: `client_id`, `client_secret`, `token_endpoint` (or their `XEMA_*`
   variables). The provider mints a service token with scope `audience:platform` and
   mints a new one before it expires, so an apply longer than the token's lifetime keeps working.

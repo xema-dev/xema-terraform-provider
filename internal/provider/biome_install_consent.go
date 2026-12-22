@@ -72,7 +72,7 @@ func consentReasonHint(reason string) string {
 			consentDecideCapability + "`, then apply again."
 	case reason == consentReasonNotAuthenticated:
 		return " The credential's token is invalid or expired: renew the token the provider reads (the " +
-			"`token` attribute or the " + envToken + " environment variable), then apply again."
+			"`token` attribute or the " + envToken + " environment variable), or use refresh_token or client_credentials so it renews itself, then apply again."
 	case reason == consentReasonInstallationReadNotAuthorized:
 		return " The credential may not read the org's biome installations on Biome Host: give it a role " +
 			"allowed to read them, then apply again."
