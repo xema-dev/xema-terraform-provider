@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: 37a0c402ebaf612e706e3ca54ce4fc9fa52ec1012fc342635fade3a2c76b0bad
+# source-sha256: f19894981139870a164c71536a9ae97c63bdc5ccb2129f021fc984280fd8a667
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -19,6 +19,10 @@ inputs:
     default: ''
   trusted-config-dir:
     description: A directory holding the landing branch's .gitleaks.toml, .gitleaksignore, .github/gitleaks-base.toml and tooling/ci/ci-steps/gitleaks-base.toml, used instead of the scanned tree's own (a file absent there is removed from the scan). Empty uses the tree's.
+    required: false
+    default: ''
+  trusted-base-sha:
+    description: The full sha of the landing branch's tip that `trusted-config-dir` is checked out at, read by the caller (`git rev-parse refs/remotes/origin/<branch>`) in the step right after its checkout, before any step that runs repository code, and used as the `ref` of the trusted checkout. The range base is the trusted dir's HEAD, which must be this sha (a range scan needs it; no ref of the scanned checkout is read for the base).
     required: false
     default: ''
   working-directory:
@@ -65,6 +69,7 @@ runs:
       env:
         RANGE_BASES: ${{ inputs.range-bases }}
         TRUSTED_CONFIG_DIR: ${{ inputs.trusted-config-dir }}
+        TRUSTED_BASE_SHA: ${{ inputs.trusted-base-sha }}
       run: |
         set -euo pipefail
         # The tracked files at the checked-out commit, never untracked or ignored leftovers on a self-hosted runner, and never fewer
@@ -80,22 +85,22 @@ runs:
           if [ -z "${TRUSTED_CONFIG_DIR}" ]; then echo "::error::a range scan needs trusted-config-dir (the landing branch's config and exemptions): the unit's own would apply"; exit 1; fi
           # A refs/replace planted in the checkout is not carried into the bare clone gitleaks reads: every git call of this step (and gitleaks's own) reads the history as it is, with no replace objects.
           export GIT_NO_REPLACE_OBJECTS=1
-          # The checkout is not trusted for the range: it honours a planted .git/info/grafts (GIT_NO_REPLACE_OBJECTS does not turn that off), which would move the merge base onto a secret commit. The checkout is asked
-          # only for the two commit names (refs, never parent links); the merge base, the count and the empty-range check are computed in the bare clone below, the repository gitleaks reads.
+          # The checkout is not trusted for the range: it honours a planted .git/info/grafts (GIT_NO_REPLACE_OBJECTS does not turn that off), which would move the merge base onto a secret commit, and its
+          # refs/remotes/origin/<branch> can be rewritten by a job step. So the base commit is the HEAD of the trusted config checkout (the job's own checkout of the landing branch, pinned by the caller to the sha it
+          # read from actions/checkout's own fetch before any repo code ran: `trusted-base-sha`), and no ref of the checkout is read. The merge base, the count and the empty-range check are computed in the bare clone below,
+          # the repository gitleaks reads. A trusted dir that is no git checkout, or whose HEAD is not `trusted-base-sha`, fails closed.
           base=""
           base_ref=""
-          base_sha=""
           for ref in ${RANGE_BASES}; do
-            # A short name (origin/develop) resolves to a tag of that name first and could empty the range: only a full ref is a base.
+            # Only a full ref names the landing branch in messages (a short name could be shadowed by a tag); it is a label, never read.
             case "${ref}" in refs/*) ;; *) echo "::error::range base ${ref} is not a full ref (refs/remotes/origin/<branch>)"; exit 1 ;; esac
-            if git rev-parse --verify --quiet "${ref}^{commit}" >/dev/null; then base_ref="${ref}"; base_sha="$(git rev-parse --verify "${ref}^{commit}")"; break; fi
+            if [ -z "${base_ref}" ]; then base_ref="${ref}"; fi
           done
-          if [ -z "${base_sha}" ]; then echo "::error::none of ${RANGE_BASES} exists in the checkout: the commit range to scan is unknown"; exit 1; fi
-          # The base ref is a ref of the checkout, which a job step can rewrite (to HEAD, to a secret commit): it is cross-checked against the landing branch's own tip, read from the trusted
-          # config checkout (a separate checkout of the landing branch the job made before any unit code ran). A mismatch, or a trusted dir that is no git checkout, fails closed: the base is not trusted.
-          trusted_tip="$(git -C "${TRUSTED_CONFIG_DIR}" rev-parse --verify --quiet "HEAD^{commit}" || true)"
-          if [ -z "${trusted_tip}" ]; then echo "::error::trusted-config-dir ${TRUSTED_CONFIG_DIR} is not a git checkout of the landing branch: the range base cannot be verified"; exit 1; fi
-          if [ "${trusted_tip}" != "${base_sha}" ]; then echo "::error::${base_ref} in the checkout is ${base_sha} but the landing branch in trusted-config-dir is ${trusted_tip}: the range base is not the landing branch's tip (the ref was moved, or the landing branch moved between the two checkouts: run again)"; exit 1; fi
+          case "${TRUSTED_BASE_SHA}" in [0-9a-f]*) [ "${#TRUSTED_BASE_SHA}" = 40 ] || TRUSTED_BASE_SHA="" ;; *) TRUSTED_BASE_SHA="" ;; esac
+          if [ -z "${TRUSTED_BASE_SHA}" ]; then echo "::error::a range scan needs trusted-base-sha (the landing branch's tip sha, read by the caller right after its checkout): the range base is unknown"; exit 1; fi
+          base_sha="$(git -C "${TRUSTED_CONFIG_DIR}" rev-parse --verify --quiet "HEAD^{commit}" || true)"
+          if [ -z "${base_sha}" ]; then echo "::error::trusted-config-dir ${TRUSTED_CONFIG_DIR} is not a git checkout of the landing branch: the range base cannot be verified"; exit 1; fi
+          if [ "${base_sha}" != "${TRUSTED_BASE_SHA}" ]; then echo "::error::trusted-config-dir is at ${base_sha}, not the pinned landing tip ${TRUSTED_BASE_SHA}: the range base is not the one the caller pinned"; exit 1; fi
           # The history is read from a fresh bare clone made here (its ignore file is copied below): the octopus check reads the very repository gitleaks reads.
           src="${RUNNER_TEMP}/gitleaks-history.git"
           rm -rf "${src}"

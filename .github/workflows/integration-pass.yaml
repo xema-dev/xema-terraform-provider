@@ -125,12 +125,23 @@ jobs:
       # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
       # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. The landing branch must carry
       # .github/actions/gitleaks: a repository gets that copy (generate-copies --only integration-pass) on its landing branch before its workflow is rendered.
+      # The landing tip the scan is based on is read HERE: the first step after the checkout, before any install, script or local action (no repository code has run), so the value comes from
+      # actions/checkout's own fetch alone. The trusted checkout below is pinned to it, and the scan takes its range base from that checkout's HEAD, never from a ref the job could have rewritten.
+      - name: Pin the landing branch's tip
+        if: steps.gate.outputs.finished != 'true'
+        id: landing-base
+        shell: bash
+        working-directory: xema-terraform-provider
+        run: |
+          set -euo pipefail
+          sha="$(git --no-replace-objects rev-parse --verify "refs/remotes/origin/develop^{commit}")"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - name: Fetch the secret scan's action and rules from the landing branch
         if: steps.gate.outputs.finished != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: lq-gitleaks-base
-          ref: refs/heads/develop
+          ref: ${{ steps.landing-base.outputs.sha }}
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/gitleaks
@@ -146,6 +157,7 @@ jobs:
         with:
           range-bases: refs/remotes/origin/develop
           trusted-config-dir: ${{ github.workspace }}/lq-gitleaks-base
+          trusted-base-sha: ${{ steps.landing-base.outputs.sha }}
           working-directory: xema-terraform-provider
       - name: Mint the tools read token (xema-tools-reader App)
         if: steps.gate.outputs.finished != 'true'
@@ -276,12 +288,23 @@ jobs:
       # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
       # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. The landing branch must carry
       # .github/actions/gitleaks: a repository gets that copy (generate-copies --only integration-pass) on its landing branch before its workflow is rendered.
+      # The landing tip the scan is based on is read HERE: the first step after the checkout, before any install, script or local action (no repository code has run), so the value comes from
+      # actions/checkout's own fetch alone. The trusted checkout below is pinned to it, and the scan takes its range base from that checkout's HEAD, never from a ref the job could have rewritten.
+      - name: Pin the landing branch's tip
+        if: steps.gate.outputs.finished != 'true'
+        id: landing-base
+        shell: bash
+        working-directory: xema-terraform-provider
+        run: |
+          set -euo pipefail
+          sha="$(git --no-replace-objects rev-parse --verify "refs/remotes/origin/develop^{commit}")"
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
       - name: Fetch the secret scan's action and rules from the landing branch
         if: steps.gate.outputs.finished != 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           path: lq-gitleaks-base
-          ref: refs/heads/develop
+          ref: ${{ steps.landing-base.outputs.sha }}
           fetch-depth: 1
           sparse-checkout: |
             .github/actions/gitleaks
@@ -297,6 +320,7 @@ jobs:
         with:
           range-bases: refs/remotes/origin/develop
           trusted-config-dir: ${{ github.workspace }}/lq-gitleaks-base
+          trusted-base-sha: ${{ steps.landing-base.outputs.sha }}
           working-directory: xema-terraform-provider
       - name: Mint the tools read token (xema-tools-reader App)
         if: steps.gate.outputs.finished != 'true'
