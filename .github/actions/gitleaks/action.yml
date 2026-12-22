@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: f19894981139870a164c71536a9ae97c63bdc5ccb2129f021fc984280fd8a667
+# source-sha256: 763004ec781dca55d340c7b2624e7ad8820cb82b78de671dcc63ae1e3628f584
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -14,7 +14,7 @@ description: >-
   The caller's checkout must hold that history (fetch-depth 0) and `working-directory` names the repository's directory in the workspace.
 inputs:
   range-bases:
-    description: Space-separated full refs such as refs/remotes/origin/develop (a short name can be shadowed by a tag), the first that exists is the base of the scanned range (base..HEAD). Empty scans the tracked tree at HEAD.
+    description: '@deprecated: retires once every pass repository renders the integration-pass with trusted-base-sha (an older rendered workflow still passes it, and removing it now would let that caller fall back to a tree scan). It is no longer read as a base (the base is the trusted checkout''s HEAD, pinned by trusted-base-sha): non-empty it selects the range scan (base..HEAD) and its first full ref, such as refs/remotes/origin/develop, only labels messages. Empty scans the tracked tree at HEAD.'
     required: false
     default: ''
   trusted-config-dir:
@@ -96,8 +96,9 @@ runs:
             case "${ref}" in refs/*) ;; *) echo "::error::range base ${ref} is not a full ref (refs/remotes/origin/<branch>)"; exit 1 ;; esac
             if [ -z "${base_ref}" ]; then base_ref="${ref}"; fi
           done
-          case "${TRUSTED_BASE_SHA}" in [0-9a-f]*) [ "${#TRUSTED_BASE_SHA}" = 40 ] || TRUSTED_BASE_SHA="" ;; *) TRUSTED_BASE_SHA="" ;; esac
-          if [ -z "${TRUSTED_BASE_SHA}" ]; then echo "::error::a range scan needs trusted-base-sha (the landing branch's tip sha, read by the caller right after its checkout): the range base is unknown"; exit 1; fi
+          # A full 40-character lower-case hex sha: every character is checked, not the first alone.
+          case "${TRUSTED_BASE_SHA}" in ''|*[!0-9a-f]*) TRUSTED_BASE_SHA_OK=no ;; *) if [ "${#TRUSTED_BASE_SHA}" = 40 ]; then TRUSTED_BASE_SHA_OK=yes; else TRUSTED_BASE_SHA_OK=no; fi ;; esac
+          if [ "${TRUSTED_BASE_SHA_OK}" != yes ]; then echo "::error::a range scan needs trusted-base-sha to be a full 40-character hex sha (the landing branch's tip, read by the caller right after its checkout); got '${TRUSTED_BASE_SHA}': the range base is unknown or malformed"; exit 1; fi
           base_sha="$(git -C "${TRUSTED_CONFIG_DIR}" rev-parse --verify --quiet "HEAD^{commit}" || true)"
           if [ -z "${base_sha}" ]; then echo "::error::trusted-config-dir ${TRUSTED_CONFIG_DIR} is not a git checkout of the landing branch: the range base cannot be verified"; exit 1; fi
           if [ "${base_sha}" != "${TRUSTED_BASE_SHA}" ]; then echo "::error::trusted-config-dir is at ${base_sha}, not the pinned landing tip ${TRUSTED_BASE_SHA}: the range base is not the one the caller pinned"; exit 1; fi
@@ -142,7 +143,10 @@ runs:
           cat "${glog}"
           if [ "${rc}" != 0 ]; then exit "${rc}"; fi
           plain="$(sed $'s/\x1b\\[[0-9;]*m//g' "${glog}")"
-          if printf '%s\n' "${plain}" | grep -Eq '(^|[[:space:]])ERR([[:space:]]|$)'; then echo "::error::gitleaks logged an error while it exited 0: the range was not fully graded"; exit 1; fi
+          # grep reads a FILE, never a pipe: under pipefail `printf | grep -q` exits early on a match, printf gets SIGPIPE, and the `if` would read the pipeline as "no match" (fail-open) on a log over the pipe buffer.
+          plain_file="${RUNNER_TEMP}/gitleaks-range.plain.log"
+          printf '%s\n' "${plain}" >"${plain_file}"
+          if grep -Eq '(^|[[:space:]])ERR([[:space:]]|$)' "${plain_file}"; then echo "::error::gitleaks logged an error while it exited 0: the range was not fully graded"; exit 1; fi
           scanned="$(printf '%s\n' "${plain}" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) commits scanned\..*/\1/p' | tail -n 1)"
           if [ -z "${scanned}" ]; then echo "::error::gitleaks did not report how many commits it scanned: the range was not graded"; exit 1; fi
           if [ "${count}" != 0 ] && [ "${scanned}" = 0 ]; then echo "::error::gitleaks scanned 0 commits of the ${count} in ${base}..HEAD: the range was not graded"; exit 1; fi
