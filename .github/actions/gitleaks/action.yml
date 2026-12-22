@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: 6ec668a2e2b905609c6a0b647ddf0dfa6576975d45f5c626d74ab59f3780c5de
+# source-sha256: 5e33d997533e422d94727c77b998c19c5913524d7708d3691f66077f57854239
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -79,7 +79,10 @@ runs:
         rm -rf "${scan_dir}"
         # The log of gitleaks holds text of the unit (commit messages, paths, matched lines): a newline and `::error::` in it would start a workflow command. It is printed between `::stop-commands::<token>` and
         # `::<token>::` with a token drawn here (the unit cannot know it), so nothing inside is acted on. The ERR check reads a FILE and fails closed on a grep status other than 0 or 1 (2 is a read error, never "no ERR").
-        stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
+        stop_token="$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')" || stop_token=""
+        # An empty or odd token would print `::stop-commands::` and stop nothing: exactly 32 lowercase hex characters, or the step fails here.
+        case "${stop_token}" in ''|*[!0-9a-f]*) stop_token="" ;; esac
+        if [ "${#stop_token}" != 32 ]; then echo "::error::could not draw a random token to bracket the gitleaks output (not 32 lowercase hex characters): the step cannot print it safely"; exit 1; fi
         print_raw() { echo "::stop-commands::${stop_token}"; cat "$1"; echo; echo "::${stop_token}::"; }
         fail_on_err_line() {
           local plain_file="${RUNNER_TEMP}/gitleaks-plain.log" status=0
