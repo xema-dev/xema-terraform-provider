@@ -39,7 +39,8 @@ func TestProviderSchemaAttributes(t *testing.T) {
 	// another plane the provider would have to authenticate against and answer for.
 	want := map[string]bool{"endpoint": true, "org": true, "token": true, "api_base_url": true,
 		"service_principal_id": true, "realm": true, "oidc_audience": true,
-		"client_id": true, "client_secret": true, "token_endpoint": true}
+		"client_id": true, "client_secret": true, "token_endpoint": true,
+		"refresh_token": true, "refresh_client_id": true, "refresh_token_endpoint": true}
 	for attr := range want {
 		if _, ok := resp.Schema.Attributes[attr]; !ok {
 			t.Errorf("provider schema missing attribute %q", attr)
