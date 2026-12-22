@@ -263,7 +263,7 @@ func (m *directoryBindingModel) applyReadback(res *client.Resource) {
 	})
 
 	m.SCIMCredentialID = strOrNull(specString(spec, "scimCredentialId"))
-	// The authority is derived by the server and reported in status, never in spec (XEMA-7929).
+	// The authority is derived by the server and reported in status, never in spec.
 	m.Authority = strOrNull(specString(res.Status, "authority"))
 }
 
