@@ -77,9 +77,19 @@ resource "xema_authorization_relationship" "reviewers_use_app" {
 - `assigned_by` (String) Who made the assignment, as the service reports it.
 - `assigned_at` (String) When the assignment was made, as the service reports it.
 
-An assignment has no update: any change replaces it. A create never adopts an assignment that already stands (409
-`AUTHORIZATION_RELATIONSHIP_ALREADY_EXISTS`); import it by its assignment id. An assignment that has ended or expired
-reads as gone and is removed from state.
+An assignment has no update: any change replaces it. An assignment that has ended or expired reads as gone and is
+removed from state.
+
+## Access that already exists
+
+- A share (or a guest default) of the same object, relation and subject is **adopted**: the create succeeds, the share
+  becomes this assignment and ends at the later of its own end and the one the assignment would have. Destroying the
+  resource then also ends the access the sharer gave.
+- A create whose `expires_at` is earlier than that end, or that sets one where the access has none, is refused 409
+  `expiry_shortens_access` and writes nothing. End or change the existing share first, or remove `expires_at` or set it
+  no earlier than the share's end. The refusal is final and is not retried.
+- An assignment an admin already made is not adopted: the create is refused 409
+  `AUTHORIZATION_RELATIONSHIP_ALREADY_EXISTS`; import it by its assignment id.
 
 ## Import
 

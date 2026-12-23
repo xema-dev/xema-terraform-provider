@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `xema_authorization_relationship`: a create over a share (or a guest default) of the same object, relation and subject adopts it (destroy then also ends the sharer's access), and one whose `expires_at` would end that access sooner is refused 409 `expiry_shortens_access`, without a retry; the error says to end or change the share first. The docs said a standing share was never adopted. Needs the control plane and authorization-api that serve share adoption.
+
 - `terraform apply` right after an uninstall no longer fails on `503 AUTHORITY_PROJECTION_BEHIND` (the organisation's bindings are still being re-derived): the request is sent again, after the answer's `Retry-After` or a short backoff, for at most five minutes per request. If it is still refused, the error names the code and the time waited. No other 503 is retried.
 
 - When the control plane saves a resource but refuses to put it in effect, `terraform apply` now shows a "Saved but refused" warning with the refusal's code and message, on create and on update. The resource is kept in state and the apply does not fail. A server that sends no refusal behaves as before.

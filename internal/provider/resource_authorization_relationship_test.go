@@ -298,6 +298,22 @@ func TestAuthorizationRelationshipConflictGivesTheImportHint(t *testing.T) {
 	}
 }
 
+func TestAuthorizationRelationshipShorteningExistingAccessSaysToChangeTheShare(t *testing.T) {
+	fake := fakeRelationshipControlPlane(t)
+	fake.refuseStatus = http.StatusConflict
+	fake.refuseBody = map[string]any{"code": "expiry_shortens_access", "message": "would end sooner"}
+	_, resp := createRelationship(t, fake, relationshipPlan("team", "team-1", "2030-01-01T00:00:00Z"))
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("a 409 must fail the create")
+	}
+	d := resp.Diagnostics.Errors()[0].Detail()
+	for _, want := range []string{"expiry_shortens_access", "would end sooner", "End or change the existing share first", "not retried"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("detail lacks %q: %q", want, d)
+		}
+	}
+}
+
 func TestAuthorizationRelationshipRefusalsAreFinalAndShowCodeAndMessage(t *testing.T) {
 	cases := []struct {
 		status int
