@@ -75,7 +75,7 @@ runs:
           parent="$(/usr/bin/dirname "$dir")"
           local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
           if [ -n "$auth" ]; then
-            if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else"; return 1; fi
+            if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else" >&2; return 1; fi
             cfg="$(umask 077; /usr/bin/mktemp "${RUNNER_TEMP}/isolated-git.XXXXXX")" || return 1
             printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { /bin/rm -f "$cfg"; return 1; }
           fi
@@ -87,15 +87,20 @@ runs:
             # stopped between the write and the removal leaves no token file for the next job.
             ( trap '/bin/rm -f "$cfg"' EXIT; trap '/bin/rm -f "$cfg"; exit 130' INT; trap '/bin/rm -f "$cfg"; exit 143' TERM
               cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
-            /bin/rm -f "$cfg"
+            /bin/rm -f "$cfg" || { echo "::error::isolated_git: cannot remove the header file ${cfg}" >&2; return 1; }
+            if [ -e "$cfg" ]; then echo "::error::isolated_git: the header file ${cfg} is still there" >&2; return 1; fi
           fi
           return "$status"
         }
-        isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+        isolated_auth() { # sets ISOLATED_AUTH and masks it; an empty value (base64 or tr failed) is an error, never an empty mask and never a silent tokenless call
+          ISOLATED_AUTH="$(set -o pipefail; printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')" || ISOLATED_AUTH=
+          if [ -z "$ISOLATED_AUTH" ]; then echo "::error::isolated_auth: could not encode the token" >&2; return 1; fi
+          echo "::add-mask::${ISOLATED_AUTH}" # stdout of the step itself: the runner reads the mask there
+        }
         # The note fetch and read over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
         isolated_fetch_note() { # isolated_fetch_note <ref>: refs/notes/<ref> of this repository into a fresh bare relay repo (ISOLATED_RELAY, under ISOLATED_ROOT), never into the checkout
           local ref="$1"
-          isolated_auth; ISOLATED_ROOT="$(/usr/bin/mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
+          isolated_auth || return 1; ISOLATED_ROOT="$(/usr/bin/mktemp -d)"; ISOLATED_RELAY="${ISOLATED_ROOT}/relay.git"
           isolated_git "$ISOLATED_ROOT" "" init -q --bare --template= "$ISOLATED_RELAY" \
             && isolated_git "$ISOLATED_ROOT" "$ISOLATED_AUTH" --git-dir="$ISOLATED_RELAY" fetch -q --no-tags "https://github.com/${GITHUB_REPOSITORY}.git" "+refs/notes/${ref}:refs/notes/${ref}" \
             || { /bin/rm -rf "$ISOLATED_ROOT"; return 1; }
