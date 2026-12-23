@@ -31,6 +31,8 @@ const (
 
 	// relationshipAlreadyExistsCode is the 409 the control plane answers when the assignment already stands.
 	relationshipAlreadyExistsCode = "AUTHORIZATION_RELATIONSHIP_ALREADY_EXISTS"
+	// relationshipShortensAccessCode is the 409 for an end earlier than that of the access already held.
+	relationshipShortensAccessCode = "expiry_shortens_access"
 )
 
 var relationshipSubjectKinds = []string{relationshipSubjectMember, relationshipSubjectTeam, relationshipSubjectOrgGuests}
@@ -85,8 +87,11 @@ func (r *authorizationRelationshipResource) Schema(_ context.Context, _ resource
 		Description: "One admin-assignable relation granted to one member, one team or the organization's guests on one " +
 			"object of the organization: the same grant an org admin makes in the console's Authorization screen. " +
 			"It ends with the member's membership or the team, the object, or `expires_at`. An assignment cannot be " +
-			"updated, so any change replaces it. A create never adopts an assignment that already stands (409); " +
-			"import it by assignment id. A refusal (403, 404, 409, 422) is final and is not retried.",
+			"updated, so any change replaces it. A create over a share (or a guest default) of the same object, " +
+			"relation and subject adopts it: the assignment ends at the later of the two ends, and a destroy also ends " +
+			"the access the sharer gave. It is refused (409 `expiry_shortens_access`) if `expires_at` would end that " +
+			"access sooner. An assignment an admin already made is not adopted (409); import it by assignment id. " +
+			"A refusal (403, 404, 409, 422) is final and is not retried.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -260,6 +265,13 @@ func addRelationshipError(diags *diag.Diagnostics, err error, summary string) {
 				"or end it first.", e.Code, e.Text()))
 		return
 	}
+	if e := client.AsAPIError(err, relationshipShortensAccessCode); e != nil && e.Status == 409 {
+		diags.AddError("Authorization relationship would shorten existing access", fmt.Sprintf(
+			"The subject already has this access, and `expires_at` would end it sooner (%s): %s. Nothing was written. "+
+				"This is final and is not retried. End or change the existing share first, or remove `expires_at` or set it "+
+				"no earlier than the share's end.", e.Code, e.Text()))
+		return
+	}
 	var apiErr *client.APIError
 	if errors.As(err, &apiErr) {
 		switch apiErr.Status {
@@ -296,8 +308,8 @@ func (r *authorizationRelationshipResource) Create(ctx context.Context, req reso
 	res, err := r.client.Read(ctx, authorizationRelationshipKind, handle.PhysicalID)
 	if err != nil {
 		// The assignment exists. Keep it in state (id and the planned attributes) so
-		// Terraform taints it and the next apply ends and recreates it: a create never
-		// adopts, so an untracked assignment would only meet a 409 on retry.
+		// Terraform taints it and the next apply ends and recreates it: a create does
+		// not adopt an admin's assignment, so an untracked one would only meet a 409 on retry.
 		plan.AssignedBy = types.StringNull()
 		plan.AssignedAt = types.StringNull()
 		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
