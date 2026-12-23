@@ -85,7 +85,7 @@ jobs:
             parent="$(/usr/bin/dirname "$dir")"
             local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
             if [ -n "$auth" ]; then
-              if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else"; return 1; fi
+              if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else" >&2; return 1; fi
               cfg="$(umask 077; /usr/bin/mktemp "${RUNNER_TEMP}/isolated-git.XXXXXX")" || return 1
               printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { /bin/rm -f "$cfg"; return 1; }
             fi
@@ -97,15 +97,20 @@ jobs:
               # stopped between the write and the removal leaves no token file for the next job.
               ( trap '/bin/rm -f "$cfg"' EXIT; trap '/bin/rm -f "$cfg"; exit 130' INT; trap '/bin/rm -f "$cfg"; exit 143' TERM
                 cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
-              /bin/rm -f "$cfg"
+              /bin/rm -f "$cfg" || { echo "::error::isolated_git: cannot remove the header file ${cfg}" >&2; return 1; }
+              if [ -e "$cfg" ]; then echo "::error::isolated_git: the header file ${cfg} is still there" >&2; return 1; fi
             fi
             return "$status"
           }
-          isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+          isolated_auth() { # sets ISOLATED_AUTH and masks it; an empty value (base64 or tr failed) is an error, never an empty mask and never a silent tokenless call
+            ISOLATED_AUTH="$(set -o pipefail; printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')" || ISOLATED_AUTH=
+            if [ -z "$ISOLATED_AUTH" ]; then echo "::error::isolated_auth: could not encode the token" >&2; return 1; fi
+            echo "::add-mask::${ISOLATED_AUTH}" # stdout of the step itself: the runner reads the mask there
+          }
           # The candidate-ref lookup over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
           isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
             local empty
-            isolated_auth; empty="$(/usr/bin/mktemp -d)"
+            isolated_auth || return 1; empty="$(/usr/bin/mktemp -d)"
             ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { /bin/rmdir "$empty"; return 1; }
             /bin/rmdir "$empty"
           }
@@ -194,8 +199,8 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-      # XEMA-6231: the runner relocks and installs the candidate (a batch that changed an install input has an outdated lockfile, so a frozen
-      # install would fail): pass-remote install runs the pass's own relock, the install, and commits the lockfile on top of the candidate.
+      # The candidate's branch carries its lockfile (land-queue relocks it before the dispatch), so every run of one candidate installs the
+      # same versions: pass-remote install runs the repo's install alone and commits nothing.
       - name: pass-remote install
         if: steps.gate.outputs.finished != 'true'
         env:
@@ -219,6 +224,10 @@ jobs:
     runs-on: [blacksmith-2vcpu-ubuntu-2604]
     # XEMA-11819: 88 = ceil(1.25 x 70 min), the largest measured pre-check (run 46196125175, a kernel-contracts change that typechecks its dependents).
     timeout-minutes: 88
+    # The scan's outcome, as the runner itself tracks it (the steps context, which no env file, PATH entry or script of the repository's code can write), leaves the job here: the verdict
+    # job below reads it, so the unit's code, which runs after the scan, cannot turn a failed scan green.
+    outputs:
+      secret-scan: ${{ steps.secret-scan.outcome }}
     steps:
       # A run for a candidate that already finished (landed, withdrawn or replaced: land-queue deleted its branch and its notes ref) has nothing to verify and is
       # no red for anybody: this first step prints one line and every later step of the job is skipped, so the run ends successful (XEMA-19006; XEMA-19017: a step of
@@ -255,7 +264,7 @@ jobs:
             parent="$(/usr/bin/dirname "$dir")"
             local -a clean git_args=(-c core.hooksPath=/dev/null -c core.fsmonitor=false -c credential.helper= -c gc.auto=0 -c maintenance.auto=false)
             if [ -n "$auth" ]; then
-              if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else"; return 1; fi
+              if [ -z "${RUNNER_TEMP:-}" ] || [ ! -d "$RUNNER_TEMP" ]; then echo "::error::isolated_git: RUNNER_TEMP is unset or not a directory; the header file is written nowhere else" >&2; return 1; fi
               cfg="$(umask 077; /usr/bin/mktemp "${RUNNER_TEMP}/isolated-git.XXXXXX")" || return 1
               printf '[http "https://github.com/"]\n\textraheader = AUTHORIZATION: basic %s\n' "$auth" > "$cfg" || { /bin/rm -f "$cfg"; return 1; }
             fi
@@ -267,15 +276,20 @@ jobs:
               # stopped between the write and the removal leaves no token file for the next job.
               ( trap '/bin/rm -f "$cfg"' EXIT; trap '/bin/rm -f "$cfg"; exit 130' INT; trap '/bin/rm -f "$cfg"; exit 143' TERM
                 cd "$dir" && "${clean[@]}" "${git_args[@]}" "$@" ) || status=$?
-              /bin/rm -f "$cfg"
+              /bin/rm -f "$cfg" || { echo "::error::isolated_git: cannot remove the header file ${cfg}" >&2; return 1; }
+              if [ -e "$cfg" ]; then echo "::error::isolated_git: the header file ${cfg} is still there" >&2; return 1; fi
             fi
             return "$status"
           }
-          isolated_auth() { ISOLATED_AUTH="$(printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')"; echo "::add-mask::${ISOLATED_AUTH}"; } # stdout of the step itself: the runner reads the mask there
+          isolated_auth() { # sets ISOLATED_AUTH and masks it; an empty value (base64 or tr failed) is an error, never an empty mask and never a silent tokenless call
+            ISOLATED_AUTH="$(set -o pipefail; printf 'x-access-token:%s' "$GITHUB_TOKEN" | /usr/bin/base64 | /usr/bin/tr -d '\n')" || ISOLATED_AUTH=
+            if [ -z "$ISOLATED_AUTH" ]; then echo "::error::isolated_auth: could not encode the token" >&2; return 1; fi
+            echo "::add-mask::${ISOLATED_AUTH}" # stdout of the step itself: the runner reads the mask there
+          }
           # The candidate-ref lookup over snippets/isolated-git.sh (the core isolated_git and isolated_auth, included before this).
           isolated_ls_remote() { # isolated_ls_remote <ref>...: the matching `git ls-remote` lines of this repository, in ISOLATED_OUT (not stdout: the mask command above must reach the runner)
             local empty
-            isolated_auth; empty="$(/usr/bin/mktemp -d)"
+            isolated_auth || return 1; empty="$(/usr/bin/mktemp -d)"
             ISOLATED_OUT="$(isolated_git "$empty" "$ISOLATED_AUTH" ls-remote "https://github.com/${GITHUB_REPOSITORY}.git" "$@")" || { /bin/rmdir "$empty"; return 1; }
             /bin/rmdir "$empty"
           }
@@ -298,7 +312,7 @@ jobs:
           persist-credentials: false
       # XEMA-19017: a unit is graded for tokens and private keys before it can land, in every repository (a repository that lands only through land-queue has no other
       # scan), and before any of its code runs: the first step after the checkout of every first job. Only the commits of the range since the landing branch are scanned
-      # (a second or less; every commit is graded, a merge for what it adds over the automatic remerge of its parents (--diff-merges=remerge), a NUL-holding text file as text), and a finding fails the run: a security refusal. The scan's action, script and rules come from the
+      # (a second or less; every commit is graded, a merge for what it adds over the automatic remerge of its parents (--diff-merges=remerge), a NUL-holding text file as text), and a finding fails the job (in this job the scan step does not stop it: the secret-scan-verdict job fails the run, after the lint and type errors are reported): a security refusal. The scan's action, script and rules come from the
       # landing branch, never from the unit's tree, so a unit cannot allowlist itself or neuter the scan: its edit to them applies after it lands. The exemptions
       # (.gitleaksignore) are the landing branch's too; an inline gitleaks:allow is not honoured. The landing branch must carry
       # .github/actions/gitleaks: a repository gets that copy (generate-copies --only integration-pass) on its landing branch before its workflow is rendered.
@@ -328,8 +342,12 @@ jobs:
             .gitleaksignore
           sparse-checkout-cone-mode: false
           persist-credentials: false
+      # The light check's job lets the scan end without ending the job (continue-on-error), so a finding never hides the lint and type errors of the same range; the run still ends red
+      # on every finding: the secret-scan-verdict job reads this step's outcome from the job's output. The scan runs first, from the landing branch's rules, before any repo code, and its outcome is fixed before the later steps run.
       - name: Scan the range for secrets
         if: steps.gate.outputs.finished != 'true'
+        id: secret-scan
+        continue-on-error: true
         uses: ./lq-gitleaks-base/.github/actions/gitleaks
         with:
           range-bases: refs/remotes/origin/develop
@@ -359,3 +377,25 @@ jobs:
         env:
           TOOLS: ${{ github.workspace }}/tools
         run: node "$TOOLS/tooling/agents/bin/land-queue" pass-remote precheck xema-terraform-provider
+  # A failed secret scan (a finding, or a scan that could not run or grade the range) is red, whatever the check's own steps did: the scan step ended with `continue-on-error` so its
+  # failure never hides the lint and type errors, and this job, on a runner of its own, fails the run when the precheck job reports the scan failed. A job of its own, not a last step of
+  # the check's job: the repository's code runs in that job after the scan and could change what a later step of it does.
+  secret-scan-verdict:
+    name: Secret scan verdict
+    needs: precheck
+    # Red when the scan step failed, and also when its output is anything but `success` or `skipped` while the check's job succeeded: the runner drops an output whose value matches a
+    # registered mask, and the repository's code running after the scan can register `failure` as one, so an empty or unknown output is red, never quiet. A masked `success` is then a
+    # false red, never a green. A candidate that already finished (its scan step skipped: `skipped`) and a check job that did not run (another event: its result `skipped`) stay quiet.
+    if: >-
+      always() && startsWith(github.ref_name, 'lq-precheck/') && needs.precheck.result != 'skipped' && (needs.precheck.outputs.secret-scan == 'failure' ||
+      (needs.precheck.result == 'success' && needs.precheck.outputs.secret-scan != 'success' && needs.precheck.outputs.secret-scan != 'skipped'))
+    runs-on: [blacksmith-2vcpu-ubuntu-2604]
+    timeout-minutes: 5
+    steps:
+      - name: Fail the check on a failed secret scan
+        shell: bash
+        # No checkout in this job: the workflow's default working directory does not exist on a fresh runner, so the step runs in the runner's temp directory.
+        working-directory: ${{ runner.temp }}
+        run: |
+          echo "::error::the secret scan (step 'Scan the range for secrets') failed or found a secret in the range of this check: the check is red; the finding is in that step's log of the Unit pre-check job, beside the lint and type errors of pass-remote precheck" >&2
+          exit 1

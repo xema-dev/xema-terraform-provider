@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks-base.toml
-# source-sha256: b1e753af2bb8e7a0365160e0f0871449bb06297c230f26e9b9fa57b1fdfdbadd
+# source-sha256: 7948e1ce3a15b4f3fe751774743666b4ca2703a3ad66cbeeaf73bce18bb6ad67
 # Fleet secret-scan rules: gitleaks' maintained default rules plus Xema's own patterns and the generic allowlist. A repository's
 # .gitleaks.toml extends this file (`[extend] path = ".github/gitleaks-base.toml"`) and adds its own allowlist entries.
 #
@@ -38,6 +38,14 @@ keywords = ["="]
   [[rules.allowlists]]
   description = ".env.example / .env.sample / .env.template are placeholder files"
   paths = ['''\.env\.(example|sample|template)$''']
+
+# Test files hold invented keys, which gitleaks' generic key rule cannot tell from real ones. Only that rule skips them: the rules for a named
+# provider's token, private keys, Docker credentials and `.env` files scan tests like any other file.
+[[rules]]
+id = "generic-api-key"
+  [[rules.allowlists]]
+  description = "test files (generic-api-key only)"
+  paths = ['''\.(spec|test)\.[cm]?[jt]sx?$''']
 
 [allowlist]
 description = "lockfiles and placeholder values (a tracked build/, dist/ or coverage/ is scanned)"

@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: 5e33d997533e422d94727c77b998c19c5913524d7708d3691f66077f57854239
+# source-sha256: 2404af3daeb4d8466e2fe2a5ff891637fded8ce9a821f6a0ad547afd9bb94d42
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -104,6 +104,9 @@ runs:
           print_raw "${dlog}"
           if [ "${rc}" != 0 ]; then exit "${rc}"; fi
           fail_on_err_line "${dlog}"
+          # Exit 0 with no ERR line is no proof that anything was read: gitleaks says how much it read ("<time> INF scanned ~<bytes> bytes (<size>) in <duration>", the bytes a plain integer at any size),
+          # and only that line, at the start of its own log line, with more than zero bytes grades the tree. fail_on_err_line left the log without its colour codes; a grep that cannot read it fails too.
+          if ! grep -Eq '^[^[:space:]]+ INF scanned ~[1-9][0-9]* bytes ' "${RUNNER_TEMP}/gitleaks-plain.log"; then echo "::error::gitleaks did not report scanning any byte: the tree was not graded"; exit 1; fi
         else
           if [ -z "${TRUSTED_CONFIG_DIR}" ]; then echo "::error::a range scan needs trusted-config-dir (the landing branch's config and exemptions): the unit's own would apply"; exit 1; fi
           # A refs/replace planted in the checkout is not carried into the bare clone gitleaks reads: every git call of this step (and gitleaks's own) reads the history as it is, with no replace objects.
@@ -152,11 +155,13 @@ runs:
           # from a fresh bare clone made here (its objects shared, nothing else carried over): the only ignore file read is the export's, the landing branch's.
           cp "${scan_dir}/.gitleaksignore" "${src}/.gitleaksignore" 2>/dev/null || true
           cd "${scan_dir}"
-          # Fail closed on what gitleaks does not say (XEMA-19017, a review MUST): gitleaks 8.30.1 exits 0 with "0 commits scanned, no leaks found" when the git log it spawns fails
+          # Fail closed on what gitleaks does not say: gitleaks 8.30.1 exits 0 with "0 commits scanned, no leaks found" when the git log it spawns fails
           # (an old git rejecting --diff-merges=remerge, a broken history), and logs `ERR error=...` without a non-zero exit. So (1) the very log gitleaks reads is run first by this step,
           # over the whole range, with the same git and the bare clone: any error fails here, naming git's own message; (2) gitleaks' output is read afterwards: an ERR line, no
-          # "N commits scanned." line, 0 commits on a non-empty range, or more commits than the range holds fails. Gitleaks counts only commits that print a patch (a clean remerge of
-          # a merge, an empty commit print none), so its number is checked against the range as a floor and a ceiling, never for equality.
+          # "N commits scanned." line, 0 commits on a range that adds content, or more commits than the range holds fails. Gitleaks counts only commits whose patch gives it something
+          # to scan (none from a deletion, a pure rename, a mode change, an added empty file, an empty commit or a clean remerge of a merge), so its number is never checked for
+          # equality; and on 0 the same log is asked whether any commit of the range adds a line (a `+` line inside a hunk: a file name or a header is not one). None: there was
+          # nothing to scan, and the step passes. Any, or a git or read error: it fails.
           if ! git --no-replace-objects -C "${src}" log --diff-merges=remerge --text --format=%H "${base}..${head_sha}" >/dev/null 2>"${RUNNER_TEMP}/gitleaks-probe.err"; then
             echo "::error::git could not read the range ${base}..HEAD with --diff-merges=remerge (git 2.36 or later is needed; git is $(git --version)): $(head -c 400 "${RUNNER_TEMP}/gitleaks-probe.err" | tr -d '\r\n')"; exit 1
           fi
@@ -169,6 +174,19 @@ runs:
           plain="$(sed $'s/\x1b\\[[0-9;]*m//g' "${glog}")"
           scanned="$(printf '%s\n' "${plain}" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) commits scanned\..*/\1/p' | tail -n 1)"
           if [ -z "${scanned}" ]; then echo "::error::gitleaks did not report how many commits it scanned: the range was not graded"; exit 1; fi
-          if [ "${count}" != 0 ] && [ "${scanned}" = 0 ]; then echo "::error::gitleaks scanned 0 commits of the ${count} in ${base}..HEAD: the range was not graded"; exit 1; fi
+          if [ "${count}" != 0 ] && [ "${scanned}" = 0 ]; then
+            patch="${RUNNER_TEMP}/gitleaks-range.patch"
+            if ! git --no-replace-objects -C "${src}" log -p -U0 --no-color --diff-merges=remerge --text --format=%H "${base}..${head_sha}" >"${patch}" 2>"${RUNNER_TEMP}/gitleaks-patch.err"; then
+              echo "::error::gitleaks scanned 0 commits and git could not say whether ${base}..HEAD adds content: $(head -c 400 "${RUNNER_TEMP}/gitleaks-patch.err" | tr -d '\r\n')"; exit 1
+            fi
+            # awk reads the FILE; 10 is "an added line", 0 is "none", any other status is a failed read.
+            added=0
+            LC_ALL=C awk '/^diff --git /{hunk=0} /^@@ /{hunk=1} hunk && /^\+/{found=1; exit} END{exit found ? 10 : 0}' "${patch}" || added=$?
+            case "${added}" in
+              0) echo "gitleaks: the range ${base}..HEAD (${count} commits) adds no content to scan" ;;
+              10) echo "::error::gitleaks scanned 0 commits of the ${count} in ${base}..HEAD, which adds content: the range was not graded"; exit 1 ;;
+              *) echo "::error::the patch of ${base}..HEAD could not be read (awk exit ${added}): the range was not graded"; exit 1 ;;
+            esac
+          fi
           if [ "${scanned}" -gt "${count}" ]; then echo "::error::gitleaks scanned ${scanned} commits but the range ${base}..HEAD holds ${count}: the range is not the one counted"; exit 1; fi
         fi
