@@ -9,7 +9,7 @@ description: >-
   Secrets are not readable in a composite action, so the caller passes them as inputs; the runner masks them.
   The read token reaches only the steps that read xema-monorepo, before any install, through env, never argv.
   No install and no checkout script runs before `pass-remote fetch` or the last token-holding step, except
-  actions/setup-node (reads the candidate's .node-version); a candidate controls
+  actions/setup-node (installs the node version pinned in its step, reading no file of the checkout); a candidate controls
   its own workflow files (owner ruling D14, XEMA-8113).
 
 inputs:

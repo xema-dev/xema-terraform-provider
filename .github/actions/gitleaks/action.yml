@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: 2404af3daeb4d8466e2fe2a5ff891637fded8ce9a821f6a0ad547afd9bb94d42
+# source-sha256: f3785aa59eda4cfedb0f5d62cecc699e0856cc6bf9fc5893d38eb149e21d17d2
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -7,7 +7,7 @@ description: >-
   repository's own .gitleaks.toml when it has one (it may `[extend] path = ".github/gitleaks-base.toml"`), else the stamped
   .github/gitleaks-base.toml (a repo config must extend it or set useDefault = true). The runner needs curl, tar and sha256sum (Linux x64 or arm64).
   XEMA-19017: with a range scan (the land-queue pass and pre-check; selected by the deprecated `range-bases`, which is now only a label), only the commits since the merge base of HEAD with the trusted checkout's HEAD (the landing tip, pinned by `trusted-base-sha`; no ref of the scanned checkout is read) are
-  graded (`gitleaks git --log-opts="--diff-merges=remerge --text <base>..HEAD"`: every commit, and each merge against the automatic re-merge of its parents (git 2.36 or later), so a secret added in a conflict resolution is graded and what develop already landed is not re-reported; an octopus merge (three or more parents) in the range is refused: git prints no remerge diff for it, so its own changes could not be graded; a few seconds
+  graded (`gitleaks git --log-opts="--diff-merges=remerge --no-renames --text <base>..HEAD"`: every commit, and each merge against the automatic re-merge of its parents (git 2.36 or later), so a secret added in a conflict resolution is graded and what develop already landed is not re-reported; a renamed file is read whole under its new name; an octopus merge (three or more parents) in the range is refused: git prints no remerge diff for it, so its own changes could not be graded; a few seconds
   for a typical unit, never the full history), still with the validated config, and a finding fails the step. Inline `gitleaks:allow` comments are never honoured in a range scan.
   The exemptions and rules come from the landing branch only WITH `trusted-config-dir` (a checkout of it): then the config, the base rules and the `.gitleaksignore` are that
   directory's, not the tree's own (see scan-tree.sh). A range scan is refused without it (and without `trusted-base-sha`): the exported tree's own `.gitleaksignore` and config would apply.
@@ -149,7 +149,8 @@ runs:
           # automatic re-merge of its parents (conflict markers included), so a key that exists only in a conflict resolution is seen, and what a parent already holds is not: `-m`
           # showed a merge of develop into the unit against the unit's parent, which re-reported, under the merge's own sha, content that landed on develop and was graded there.
           # (gitleaks cannot read a combined diff, --cc.) A key added in one commit and removed in the next is still seen: the commits of a merged branch are in the range. Inline `gitleaks:allow` comments are ignored:
-          # an exemption is reviewed on the landing branch first. `--text` makes git diff every file as text, so a text file holding a NUL byte (which git would
+          # an exemption is reviewed on the landing branch first. `--no-renames` shows a renamed file as a deletion and an addition: git prints no line for a pure rename, so a key held in a file a rule skips
+          # by its name (a test file) would reach a graded name unread. Every git log of the range below takes the same diff options, so all see the same content. `--text` makes git diff every file as text, so a text file holding a NUL byte (which git would
           # call binary and skip) is graded too; real binaries produced no findings and cost about 10% more time on 600 commits.
           # gitleaks always reads <source>/.gitleaksignore, and the source's own .git folder may hold a leftover of an earlier run on a reused runner, so the history is read
           # from a fresh bare clone made here (its objects shared, nothing else carried over): the only ignore file read is the export's, the landing branch's.
@@ -159,24 +160,28 @@ runs:
           # (an old git rejecting --diff-merges=remerge, a broken history), and logs `ERR error=...` without a non-zero exit. So (1) the very log gitleaks reads is run first by this step,
           # over the whole range, with the same git and the bare clone: any error fails here, naming git's own message; (2) gitleaks' output is read afterwards: an ERR line, no
           # "N commits scanned." line, 0 commits on a range that adds content, or more commits than the range holds fails. Gitleaks counts only commits whose patch gives it something
-          # to scan (none from a deletion, a pure rename, a mode change, an added empty file, an empty commit or a clean remerge of a merge), so its number is never checked for
+          # to scan (none from a deletion, a mode change, an added empty file, an empty commit or a clean remerge of a merge), so its number is never checked for
           # equality; and on 0 the same log is asked whether any commit of the range adds a line (a `+` line inside a hunk: a file name or a header is not one). None: there was
           # nothing to scan, and the step passes. Any, or a git or read error: it fails.
-          if ! git --no-replace-objects -C "${src}" log --diff-merges=remerge --text --format=%H "${base}..${head_sha}" >/dev/null 2>"${RUNNER_TEMP}/gitleaks-probe.err"; then
+          if ! git --no-replace-objects -C "${src}" log --diff-merges=remerge --no-renames --text --format=%H "${base}..${head_sha}" >/dev/null 2>"${RUNNER_TEMP}/gitleaks-probe.err"; then
             echo "::error::git could not read the range ${base}..HEAD with --diff-merges=remerge (git 2.36 or later is needed; git is $(git --version)): $(head -c 400 "${RUNNER_TEMP}/gitleaks-probe.err" | tr -d '\r\n')"; exit 1
           fi
           glog="${RUNNER_TEMP}/gitleaks-range.log"
           rc=0
-          gitleaks git -v --redact --no-banner --ignore-gitleaks-allow --config "${config}" --log-opts="--diff-merges=remerge --text ${base}..${head_sha}" "${src}" >"${glog}" 2>&1 || rc=$?
+          gitleaks git -v --redact --no-banner --ignore-gitleaks-allow --config "${config}" --log-opts="--diff-merges=remerge --no-renames --text ${base}..${head_sha}" "${src}" >"${glog}" 2>&1 || rc=$?
           print_raw "${glog}"
-          if [ "${rc}" != 0 ]; then exit "${rc}"; fi
+          if [ "${rc}" != 0 ]; then
+            # A renamed or moved file is read whole under its new name, so content exempted by a commit fingerprint under its old path can go red again: say how to get through.
+            echo "::error::gitleaks failed the range scan (exit ${rc}). For a finding: remove the secret from every commit of the range (a later commit that deletes it does not clear it), or, for a value that is no secret, exempt it by path or value in the repository's .gitleaks.toml on the landing branch (the unit's own exemptions are not read); an inline gitleaks:allow is not honoured. Content exempted before under an old path or a commit fingerprint is reported again once its file is renamed."
+            exit "${rc}"
+          fi
           fail_on_err_line "${glog}"
           plain="$(sed $'s/\x1b\\[[0-9;]*m//g' "${glog}")"
           scanned="$(printf '%s\n' "${plain}" | sed -n 's/.*[^0-9]\([0-9][0-9]*\) commits scanned\..*/\1/p' | tail -n 1)"
           if [ -z "${scanned}" ]; then echo "::error::gitleaks did not report how many commits it scanned: the range was not graded"; exit 1; fi
           if [ "${count}" != 0 ] && [ "${scanned}" = 0 ]; then
             patch="${RUNNER_TEMP}/gitleaks-range.patch"
-            if ! git --no-replace-objects -C "${src}" log -p -U0 --no-color --diff-merges=remerge --text --format=%H "${base}..${head_sha}" >"${patch}" 2>"${RUNNER_TEMP}/gitleaks-patch.err"; then
+            if ! git --no-replace-objects -C "${src}" log -p -U0 --no-color --diff-merges=remerge --no-renames --text --format=%H "${base}..${head_sha}" >"${patch}" 2>"${RUNNER_TEMP}/gitleaks-patch.err"; then
               echo "::error::gitleaks scanned 0 commits and git could not say whether ${base}..HEAD adds content: $(head -c 400 "${RUNNER_TEMP}/gitleaks-patch.err" | tr -d '\r\n')"; exit 1
             fi
             # awk reads the FILE; 10 is "an added line", 0 is "none", any other status is a failed read.
