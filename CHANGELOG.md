@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `terraform apply` right after an uninstall no longer fails on `503 AUTHORITY_PROJECTION_BEHIND` (the organisation's bindings are still being re-derived): the request is sent again, after the answer's `Retry-After` or a short backoff, for at most five minutes per request. If it is still refused, the error names the code and the time waited. No other 503 is retried.
+
 - When the control plane saves a resource but refuses to put it in effect, `terraform apply` now shows a "Saved but refused" warning with the refusal's code and message, on create and on update. The resource is kept in state and the apply does not fail. A server that sends no refusal behaves as before.
 
 - New credential mode `refresh_token` for a person's login (`refresh_token`, `refresh_client_id`, `refresh_token_endpoint`): every request takes an access token that is exchanged before it expires, so a biome install longer than the token life completes. A refused exchange is an error asking for a new login. A static `token` is still never renewed.

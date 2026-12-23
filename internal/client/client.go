@@ -70,6 +70,9 @@ type Client struct {
 	// apiBaseURL is the gateway base URL for the services outside the control
 	// plane; empty when the provider sets none (see WithAPIBaseURL).
 	apiBaseURL string
+	// now and pause are the clock of the waits between re-sent requests.
+	now   func() time.Time
+	pause func(context.Context, time.Duration) error
 }
 
 // New constructs a Client. endpoint is the control-plane base URL (any trailing
@@ -84,6 +87,8 @@ func New(endpoint, org, token string, httpClient *http.Client) *Client {
 		org:      org,
 		tokens:   oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token, TokenType: "Bearer"}),
 		http:     httpClient,
+		now:      time.Now,
+		pause:    sleepContext,
 	}
 }
 
@@ -188,13 +193,35 @@ type APIError struct {
 	// Service is the gateway service the request went to (`authorization-api`);
 	// empty for a control-plane call.
 	Service string `json:"-"`
-	body    string
+	// UpstreamCode is the code of the service behind the control plane, when
+	// the answer relays its refusal.
+	UpstreamCode string `json:"upstreamCode"`
+	body         string
+	// retryNote and cause are set when the client gave up re-sending.
+	retryNote string
+	cause     error
 }
+
+// Unwrap is the context error that ended the retries, when one did.
+func (e *APIError) Unwrap() error { return e.cause }
 
 // Text is the human-readable reason of the refusal: the envelope's message, else
 // the problem document's detail, else its title; with the deny code appended
-// when the response states one. Empty when the response carries none of them.
+// when the response states one, and with how long it was retried when the client
+// gave up. Empty when there is none of these.
 func (e *APIError) Text() string {
+	text := e.refusalText()
+	switch {
+	case e.retryNote == "":
+		return text
+	case text == "":
+		return e.retryNote
+	default:
+		return text + " (" + e.retryNote + ")"
+	}
+}
+
+func (e *APIError) refusalText() string {
 	text := e.Message
 	if text == "" {
 		text = e.Detail
@@ -277,7 +304,7 @@ func (c *Client) doRequest(ctx context.Context, method, url string, headers map[
 	return nil
 }
 
-// response is what send reports of a 2xx answer.
+// response is what send reports of an answer.
 type response struct {
 	status int
 	// retryAfter is the Retry-After header in seconds; negative when absent or
@@ -285,19 +312,27 @@ type response struct {
 	retryAfter time.Duration
 }
 
-// send performs one request and returns the 2xx answer's status and raw body.
-// A non-2xx answer is the APIError.
-func (c *Client) send(ctx context.Context, method, url string, headers map[string]string, body any, withOrg bool) (response, []byte, error) {
+// encodeBody is the JSON of a request body; nil for a request without one.
+func encodeBody(body any) ([]byte, error) {
+	if body == nil {
+		return nil, nil
+	}
+	buf, err := json.Marshal(body)
+	if err != nil {
+		return nil, fmt.Errorf("marshal request body: %w", err)
+	}
+	return buf, nil
+}
+
+// roundTrip sends payload once and returns the answer. A non-2xx answer is the
+// APIError; the response then still carries the status and Retry-After.
+func (c *Client) roundTrip(ctx context.Context, method, url string, headers map[string]string, payload []byte, withOrg bool) (response, []byte, error) {
 	if withOrg && c.orgPending {
 		return response{}, nil, fmt.Errorf("the provider org is not known yet; it cannot be used before apply")
 	}
 	var rdr io.Reader
-	if body != nil {
-		buf, err := json.Marshal(body)
-		if err != nil {
-			return response{}, nil, fmt.Errorf("marshal request body: %w", err)
-		}
-		rdr = bytes.NewReader(buf)
+	if payload != nil {
+		rdr = bytes.NewReader(payload)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, method, url, rdr)
@@ -321,7 +356,7 @@ func (c *Client) send(ctx context.Context, method, url string, headers map[strin
 	for k, v := range headers {
 		req.Header.Set(k, v)
 	}
-	if body != nil {
+	if payload != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
 
@@ -336,15 +371,15 @@ func (c *Client) send(ctx context.Context, method, url string, headers map[strin
 		return response{}, nil, fmt.Errorf("read response: %w", err)
 	}
 
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		apiErr := &APIError{Status: resp.StatusCode, body: string(raw)}
-		_ = json.Unmarshal(raw, apiErr) // best-effort envelope decode
-		return response{}, nil, apiErr
-	}
-
 	out := response{status: resp.StatusCode, retryAfter: -1}
 	if secs, perr := strconv.Atoi(resp.Header.Get("Retry-After")); perr == nil && secs >= 0 {
 		out.retryAfter = time.Duration(secs) * time.Second
+	}
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		apiErr := &APIError{Status: resp.StatusCode, body: string(raw)}
+		_ = json.Unmarshal(raw, apiErr) // best-effort envelope decode
+		return out, nil, apiErr
 	}
 	return out, raw, nil
 }
@@ -402,7 +437,7 @@ type pendingOperation struct {
 // CreateAsync is Create for a long-running kind: it opts in to a 202 (`Prefer:
 // respond-async`) and, while the control plane answers 202, waits Retry-After
 // and sends the identical request again with the same idempotencyKey. Any other
-// answer ends the loop; only ctx bounds it.
+// answer ends the loop; only ctx bounds this wait.
 func (c *Client) CreateAsync(ctx context.Context, kind string, spec map[string]any, idempotencyKey string) (*Handle, error) {
 	var h Handle
 	if err := c.doAsync(ctx, http.MethodPost, c.url(kind, ""), specBody{Spec: spec}, idempotencyKey, &h); err != nil {
@@ -442,12 +477,8 @@ func (c *Client) doAsync(ctx context.Context, method, url string, body any, idem
 			"stage":        pending.Stage,
 			"retry_after":  wait.String(),
 		})
-		timer := time.NewTimer(wait)
-		select {
-		case <-ctx.Done():
-			timer.Stop()
-			return fmt.Errorf("wait for operation %s (stage %q): %w", pending.OperationID, pending.Stage, ctx.Err())
-		case <-timer.C:
+		if err := c.pause(ctx, wait); err != nil {
+			return fmt.Errorf("wait for operation %s (stage %q): %w", pending.OperationID, pending.Stage, err)
 		}
 	}
 }
