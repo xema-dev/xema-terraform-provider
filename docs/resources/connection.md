@@ -39,7 +39,7 @@ resource "xema_connection" "github" {
 
 - `provider_slug` (String) The external provider the connection is to. A change replaces the connection.
 - `name` (String) The connection's name. A change replaces the connection.
-- `scope_tier` (String) `org` or `user`. A change replaces the connection.
+- `scope_tier` (String) `org` or `user`. A change replaces the connection. Only its owner can see a `user` connection: when it is answered as not found, a refresh keeps it in the state with a warning and a destroy fails, because it may still exist.
 - `credential_kind` (String) The credential kind the connection declares; the bound binding must be of this kind. A change replaces the connection.
 - `credential_binding_id` (String) The id of an existing credential binding. Updates in place.
 
