@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `xema_biome_install`: which version the install moves to, with the optional `channel`, `follow`, `pinned`, `pin_digest`, `pin_owed_fix` and `update_mode`, and the computed `declared_channel`. An unset attribute is never written, and an install that sets none makes no new call. `channel` is written when the configuration changes and cleared when removed; it is never read back, so a channel a person chooses afterwards stands. The others show drift once set. They need `api_base_url`, a person's own token and a Biome Host that states the installation's version control; without it `apply` refuses with "Version control is not available".
+
 - `xema_connection`: a connection with `scope_tier = "user"` that answers 404 is no longer dropped from the state. Only its owner can see it, so it may still exist: a refresh keeps it with a warning, and a destroy fails and says how its owner deletes it. An `org` connection that answers 404 is still treated as gone.
 
 - `xema_authorization_relationship`: a create over a share (or a guest default) of the same object, relation and subject adopts it (destroy then also ends the sharer's access), and one whose `expires_at` would end that access sooner is refused 409 `expiry_shortens_access`, without a retry; the error says to end or change the share first. The docs said a standing share was never adopted. Needs the control plane and authorization-api that serve share adoption.

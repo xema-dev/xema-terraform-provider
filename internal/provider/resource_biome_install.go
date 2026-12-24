@@ -6,9 +6,11 @@ package provider
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 
 	"github.com/hashicorp/terraform-plugin-framework-jsontypes/jsontypes"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
@@ -65,6 +67,7 @@ type biomeInstallModel struct {
 	Connections       jsontypes.Normalized `tfsdk:"connections"`
 	Resources         jsontypes.Normalized `tfsdk:"resources"`
 	AcceptPermissions types.Bool           `tfsdk:"accept_permissions"`
+	biomeInstallVersionModel
 }
 
 func (r *biomeInstallResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -75,7 +78,8 @@ func (r *biomeInstallResource) Schema(_ context.Context, _ resource.SchemaReques
 	resp.Schema = schema.Schema{
 		Description: "An org-scoped biome install, managed through the control-plane biome-install adapter. " +
 			"There is one install per biomeId per org; the pinned biome version is immutable and " +
-			"service-managed.",
+			"service-managed. Which version it moves to is chosen by the optional `channel`, `follow`, `pinned` and " +
+			"`update_mode`.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:    true,
@@ -123,6 +127,7 @@ func (r *biomeInstallResource) Schema(_ context.Context, _ resource.SchemaReques
 			},
 		},
 	}
+	maps.Copy(resp.Schema.Attributes, biomeInstallVersionAttributes())
 }
 
 func (r *biomeInstallResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
@@ -230,6 +235,11 @@ func (r *biomeInstallResource) Create(ctx context.Context, req resource.CreateRe
 		resp.Diagnostics.AddError("Invalid biome install spec", err.Error())
 		return
 	}
+	// Refused before the install runs: without the gateway the choices cannot be written.
+	if plan.managesVersion() && !r.client.HasAPIBaseURL() {
+		resp.Diagnostics.AddError("Failed to create biome install", client.ErrAPIBaseURLMissing.Error())
+		return
+	}
 	// One key for this Create call, kept across the client's re-sends of a pending install.
 	key, err := newIdempotencyKey()
 	if err != nil {
@@ -250,6 +260,15 @@ func (r *biomeInstallResource) Create(ctx context.Context, req resource.CreateRe
 		return
 	}
 	plan.applyReadback(res.Spec)
+	var written diag.Diagnostics
+	r.applyVersion(ctx, handle.PhysicalID, &plan.biomeInstallVersionModel, unmanagedVersion(), &written)
+	resp.Diagnostics.Append(written...)
+	if written.HasError() {
+		// The install exists, so it is kept in state, without any choice: the next apply writes them.
+		plan.biomeInstallVersionModel = unmanagedVersion()
+		resp.Diagnostics.AddWarning("The biome is installed", "Only its version choices failed. Terraform marks the "+
+			"resource tainted and would replace the install: run `terraform untaint` on it first.")
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -270,6 +289,10 @@ func (r *biomeInstallResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 	state.applyReadback(res.Spec)
+	r.readVersion(ctx, state.ID.ValueString(), &state.biomeInstallVersionModel, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -281,25 +304,26 @@ func (r *biomeInstallResource) Update(ctx context.Context, req resource.UpdateRe
 		return
 	}
 
-	// accept_permissions acts only at create, so a change to it alone (the one
-	// plan an import leaves) updates nothing remotely: state takes the planned intent.
-	if plan.sameServerFields(state) {
-		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	// accept_permissions acts only at create, and the version choices are Biome
+	// Host's: a change to those alone updates nothing on the control plane.
+	if !plan.sameServerFields(state) {
+		spec, err := plan.toSpec()
+		if err != nil {
+			resp.Diagnostics.AddError("Invalid biome install spec", err.Error())
+			return
+		}
+		res, err := r.client.Update(ctx, biomeInstallKind, plan.ID.ValueString(), spec)
+		if err != nil {
+			resp.Diagnostics.AddError(biomeInstallFailure("Failed to update biome install", err, plan.AcceptPermissions))
+			return
+		}
+		warnRefusal(&resp.Diagnostics, res.Refusal)
+		plan.applyReadback(res.Spec)
+	}
+	r.applyVersion(ctx, plan.ID.ValueString(), &plan.biomeInstallVersionModel, state.biomeInstallVersionModel, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
-
-	spec, err := plan.toSpec()
-	if err != nil {
-		resp.Diagnostics.AddError("Invalid biome install spec", err.Error())
-		return
-	}
-	res, err := r.client.Update(ctx, biomeInstallKind, plan.ID.ValueString(), spec)
-	if err != nil {
-		resp.Diagnostics.AddError(biomeInstallFailure("Failed to update biome install", err, plan.AcceptPermissions))
-		return
-	}
-	warnRefusal(&resp.Diagnostics, res.Refusal)
-	plan.applyReadback(res.Spec)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 

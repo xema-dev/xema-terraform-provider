@@ -91,14 +91,24 @@ func biomeInstallPlan(obj tftypes.Object, id any, accept *bool) tftypes.Value {
 	if accept != nil {
 		acceptValue = tftypes.NewValue(tftypes.Bool, *accept)
 	}
-	return tftypes.NewValue(obj, map[string]tftypes.Value{
+	return tftypes.NewValue(obj, withNullAttributes(obj, map[string]tftypes.Value{
 		"id":                 tftypes.NewValue(tftypes.String, id),
 		"biome_id":           str("slack-connector"),
 		"config_json":        str(`{"defaultChannel":"#general"}`),
 		"connections":        str(`[]`),
 		"resources":          str(`[]`),
 		"accept_permissions": acceptValue,
-	})
+	}))
+}
+
+// withNullAttributes adds, as null, every attribute of obj that vals lacks.
+func withNullAttributes(obj tftypes.Object, vals map[string]tftypes.Value) map[string]tftypes.Value {
+	for name, typ := range obj.AttributeTypes {
+		if _, ok := vals[name]; !ok {
+			vals[name] = tftypes.NewValue(typ, nil)
+		}
+	}
+	return vals
 }
 
 func createBiomeInstall(t *testing.T, fake *biomeInstallServer, accept *bool) (*biomeInstallResource, resource.CreateResponse) {
@@ -508,7 +518,7 @@ func biomeOnlyIDPlan(t *testing.T, obj tftypes.Object, sch schema.Schema) tftype
 		attr.Default.DefaultString(context.Background(), defaults.StringRequest{}, &resp)
 		vals[name] = tftypes.NewValue(tftypes.String, resp.PlanValue.ValueString())
 	}
-	return tftypes.NewValue(obj, vals)
+	return tftypes.NewValue(obj, withNullAttributes(obj, vals))
 }
 
 func TestBiomeInstallOnlyBiomeIDSendsEmptyDefaultsAndReadsBackWithoutDiff(t *testing.T) {

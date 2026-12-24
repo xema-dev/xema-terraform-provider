@@ -118,6 +118,31 @@ resource "xema_biome_install" "slack" {
 }
 ```
 
+### Which version a biome install moves to
+
+`xema_biome_install` takes optional attributes for it. They need `api_base_url`,
+a person's own token (a service principal is refused) and a Biome Host that
+states the installation's version control.
+
+```hcl
+resource "xema_biome_install" "crm" {
+  biome_id    = "crm"
+  channel     = "stable"
+  follow      = true
+  update_mode = "ask-on-widen"
+}
+```
+
+- `channel` is written when the configuration changes and cleared when the
+  attribute is removed. It is never read back: a channel a person chooses
+  afterwards stands. `declared_channel` reports the applied declaration's.
+- `follow`, `pinned` (with `pin_digest` and `pin_owed_fix`) and `update_mode`:
+  stating one makes Terraform the one that manages it, so a change made
+  elsewhere is drift. Unset or removed, it is neither read nor written; to
+  unpin, set `pinned = false`.
+- A pinned install does not follow, and unpinning does not resume following:
+  state `follow = true` for that.
+
 ### Operator mode and the two-provider pattern
 
 Operator mode needs a realm `platform_admin` user token (a user JWT, not a service token); the control plane relays it to identity-api, which authorizes the acting human. No `X-Xema-Org-Id` header is required or sent.
