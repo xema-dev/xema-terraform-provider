@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // GENERATED from tooling/ci/ci-parallelism.mjs
-// source-sha256: feb400359303a7224f24e6bf77f60382a675bda57d078769574b41d277f827ae
+// source-sha256: f1bbe0b1427769729f8f1c448eee946b2615d19f83be9d843a755f061d19de6e
 // CI parallelism derived from the runner's REAL limits, not hand-picked per repo.
 //
 // This is the ONE canonical source. It is generated verbatim into each adopting
@@ -20,13 +20,15 @@
 //   --sample <file>  a background sampler (XEMA-16727, measurement only, sizes nothing): every SAMPLE_INTERVAL_MS it records the peak
 //                    memory.stat anon and the jest workers' max RSS (/proc) into <file>; it ends at SAMPLE_MAX_MS or when stopped.
 //
-// Formula, with M = memory limit, C = cores, B = M - RESERVE:
+// Formula, with M = the cgroup memory limit, or the free memory (MemAvailable) when there is none, C = cores, B = M - RESERVE:
 //   SLOT = the class's slot; typecheck: max(SLOT_BYTES, H + TYPECHECK_OVERHEAD), H = this node's V8 heap ceiling (follows the job's NODE_OPTIONS)
 //   turbo = clamp(min(floor(B / SLOT), floor(B / (JEST_BASE + JEST_WORKER))), 1, floor(C * TURBO_CORES_PERCENT / 100))
 //   jest  = clamp(min(floor((B / turbo - JEST_BASE) / JEST_WORKER), floor(C / turbo)), 1, JEST_WORKER_CAP)
 //   idle  = min(JEST_WORKER, H * WORKER_IDLE_HEAP_PERCENT / 100), H = the jest workers' V8 heap ceiling
-// XEMA_CI_TEST_TASKS = T (the tasks one turbo invocation runs together): turbo = T, jest = clamp(min(floor((B / T - JEST_BASE) / JEST_WORKER), max(1, floor(C / T))), 1, cap);
-//   never refused: when T * (JEST_BASE + JEST_WORKER) > B it warns (the runner layer's lever is XEMA_CI_TURBO_CONCURRENCY) and keeps one worker per task.
+// XEMA_CI_TEST_TASKS = T (the tasks one turbo invocation runs together): turbo = min(T, max(1, floor(B / (JEST_BASE + JEST_WORKER)))),
+//   jest = clamp(min(floor((B / turbo - JEST_BASE) / JEST_WORKER), max(1, floor(C / turbo))), 1, cap). M is here the lower of the cgroup limit and
+//   MemAvailable, floored at RESERVE + SLOT. turbo stays T when XEMA_CI_TURBO_CONCURRENCY is already set or MemAvailable cannot be read.
+//   Never refused: when turbo * (JEST_BASE + JEST_WORKER) > B it warns and keeps one worker per task.
 // Invariants, asserted at runtime (without XEMA_CI_TEST_TASKS): turbo * (JEST_BASE + jest * JEST_WORKER) <= B, turbo * jest <= C.
 import { readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -142,32 +144,55 @@ function readOptional(readFile, file) {
   }
 }
 
-export function readMemTotalBytes(readFile) {
+function readMemInfoBytes(readFile, field) {
   const text = mustRead(readFile, CgroupPath.MemInfo);
-  const match = /^MemTotal:\s+(\d+)\s+kB\s*$/m.exec(text);
-  if (!match) throw new Error(`${CgroupPath.MemInfo}: no MemTotal line`);
+  const match = new RegExp(`^${field}:\\s+(\\d+)\\s+kB\\s*$`, 'm').exec(text);
+  if (!match) throw new Error(`${CgroupPath.MemInfo}: no ${field} line`);
   return Number(match[1]) * 1024;
 }
 
+export const readMemTotalBytes = (readFile) => readMemInfoBytes(readFile, 'MemTotal');
+
 /**
- * M = min(cgroup limit, MemTotal). No limit file at all (ENOENT on both; the cgroup v2 root, as on GitHub-hosted
- * runners, has no `memory.max`), `max` and the v1 sentinel each mean there is NO cgroup limit, so
- * the host's MemTotal is the answer. An unreadable /proc/meminfo always throws.
+ * The cgroup limit, or null when there is none. No limit file at all (ENOENT on both; the cgroup v2 root, as on GitHub-hosted
+ * runners, has no `memory.max`), `max` and the v1 sentinel each mean there is NO cgroup limit.
  */
-export function readMemoryLimitBytes(readFile) {
-  const memTotal = readMemTotalBytes(readFile);
+function readCgroupLimitBytes(readFile) {
   let file;
   let text = null;
   for (file of [CgroupPath.V2MemoryMax, CgroupPath.V1MemoryLimit]) {
     text = readOptional(readFile, file);
     if (text !== null) break;
   }
-  if (text === null) return memTotal;
+  if (text === null) return null;
   const raw = text.trim();
-  if (raw === 'max') return memTotal;
+  if (raw === 'max') return null;
   const limit = parsePositiveInteger(raw, file);
   if (limit === 0) throw new Error(`${file}: a zero memory limit`);
-  return limit >= V1_UNLIMITED_BYTES ? memTotal : Math.min(limit, memTotal);
+  return limit >= V1_UNLIMITED_BYTES ? null : limit;
+}
+
+/** The most this job could ever hold: min(cgroup limit, MemTotal). An unreadable /proc/meminfo always throws. */
+export function readMemoryCeilingBytes(readFile) {
+  const memTotal = readMemTotalBytes(readFile);
+  return Math.min(readCgroupLimitBytes(readFile) ?? memTotal, memTotal);
+}
+
+/**
+ * M, what this job may plan for. With a cgroup limit: the ceiling. Without one the host's memory is shared with the jobs
+ * already running there, so M is MemAvailable at the moment of the call, never the whole machine. Two jobs that start
+ * together still read the same free memory.
+ */
+export function readMemoryLimitBytes(readFile) {
+  const ceiling = readMemoryCeilingBytes(readFile);
+  if (readCgroupLimitBytes(readFile) !== null) return ceiling;
+  return Math.min(readMemInfoBytes(readFile, 'MemAvailable'), ceiling);
+}
+
+/** MemAvailable in bytes, or null when /proc/meminfo states none (an unreadable file has already thrown in `readMemoryCeilingBytes`). */
+function readAvailableBytes(readFile) {
+  const text = mustRead(readFile, CgroupPath.MemInfo);
+  return /^MemAvailable:/m.test(text) ? readMemInfoBytes(readFile, 'MemAvailable') : null;
 }
 
 /** C = ceil(quota / period) of cgroup v2 `cpu.max`, bounded by the available cores. */
@@ -233,7 +258,7 @@ const turboCoreCap = (cores, percent) => Math.max(1, Math.floor((cores * percent
  * Pure: memory bytes, core count and the jest workers' V8 heap ceiling in, the three settings and the budget out.
  * XEMA-8653: runsTests false (XEMA_CI_TESTS=none or the build job class: the pass runs no tests) sizes turbo by the slot alone; there is no jest term, jest is null and the invariant is skipped.
  */
-export function deriveParallelism({ memoryBytes, cores, constants, heapLimitBytes, runsTests = true }) {
+export function deriveParallelism({ memoryBytes, cores, constants, heapLimitBytes, runsTests = true, capTestTasks = false }) {
   const { RESERVE_BYTES, SLOT_BYTES, JEST_BASE_BYTES, JEST_WORKER_BYTES } = constants;
   const idleLimit = workerIdleMemoryLimit(JEST_WORKER_BYTES, heapLimitBytes);
   const coreCap = turboCoreCap(cores, constants.TURBO_CORES_PERCENT ?? TURBO_CORES_PERCENT.default);
@@ -252,23 +277,31 @@ export function deriveParallelism({ memoryBytes, cores, constants, heapLimitByte
     return { turbo, jest: null, budget, jestMemoryBytes: 0, workerIdleMemoryLimit: idleLimit };
   }
   if (constants.TEST_TASKS !== undefined) {
-    // XEMA_CI_TEST_TASKS: the invocation runs that many test tasks together. Never refused, never a turbo cap (owner 12-20: the runner layer caps, on
-    // OOM evidence): each task gets the workers its share holds, at least one. When one worker per task does not fit, the warning names the lever.
+    // XEMA_CI_TEST_TASKS: the invocation runs that many test tasks together. Never refused. capTestTasks starts only as many as the memory holds
+    // at one worker each, at least one; each started task gets the workers its share holds. When one worker per task does not fit, it warns.
     const tasks = constants.TEST_TASKS;
+    const need = JEST_BASE_BYTES + JEST_WORKER_BYTES;
+    const fits = Math.max(1, Math.floor(budget / need));
+    const turbo = capTestTasks ? Math.min(tasks, fits) : tasks;
     const jest = clamp(
-      Math.min(Math.floor((budget / tasks - JEST_BASE_BYTES) / JEST_WORKER_BYTES), Math.max(1, Math.floor(cores / tasks))),
+      Math.min(Math.floor((budget / turbo - JEST_BASE_BYTES) / JEST_WORKER_BYTES), Math.max(1, Math.floor(cores / turbo))),
       1,
       JEST_WORKER_CAP,
     );
-    const need = JEST_BASE_BYTES + JEST_WORKER_BYTES;
-    const fits = Math.max(1, Math.floor(budget / need));
-    const warning = tasks * need > budget
-      ? `::warning::${tasks} test tasks run together and each needs at least ${need / MIB} MiB (jest base + one worker), ${(tasks * need) / MIB} MiB in all, ` +
-        `but the budget is ${budget / MIB} MiB: turbo is not capped here; set the repository variable ${EnvVar.TurboConcurrency} to ${fits} or less if the runner is killed`
+    const warning = turbo * need > budget
+      ? `::warning::${turbo} test tasks run together and each needs at least ${need / MIB} MiB (jest base + one worker), ${(turbo * need) / MIB} MiB in all, ` +
+        `but the budget is ${budget / MIB} MiB` +
+        (capTestTasks ? '' : `: turbo is not capped here; set the repository variable ${EnvVar.TurboConcurrency} to ${fits} or less if the runner is killed`)
       : null;
-    return { turbo: tasks, jest, budget, jestMemoryBytes: tasks * (JEST_BASE_BYTES + jest * JEST_WORKER_BYTES), workerIdleMemoryLimit: idleLimit, warning };
+    return { turbo, jest, budget, jestMemoryBytes: turbo * (JEST_BASE_BYTES + jest * JEST_WORKER_BYTES), workerIdleMemoryLimit: idleLimit, warning };
   }
   const turboForOneJest = Math.floor(budget / (JEST_BASE_BYTES + JEST_WORKER_BYTES));
+  if (turboForOneJest < 1) {
+    throw new Error(
+      `runner too small: ${budget / GIB} GiB after the reserve, but one test task needs ${(JEST_BASE_BYTES + JEST_WORKER_BYTES) / MIB} MiB ` +
+        `(XEMA_CI_JEST_BASE_MIB + XEMA_CI_JEST_WORKER_MIB)`,
+    );
+  }
   const turbo = clamp(
     Math.min(Math.floor(budget / SLOT_BYTES), turboForOneJest),
     1,
@@ -319,14 +352,19 @@ export function deriveFromRunner({
   readFile, availableCores, env, jobClass = JobClass.Lint, heapLimitBytes = getHeapStatistics().heap_size_limit,
 }) {
   if (!(jobClass in CLASS_SLOT_KEY)) throw new Error(`unknown job class ${JSON.stringify(jobClass)}; expected ${Object.values(JobClass).join(' | ')}`);
-  const memoryBytes = readMemoryLimitBytes(readFile);
   const cores = readCpuCount(readFile, availableCores);
   const constants = readConstants(env);
   let slotBytes = constants[CLASS_SLOT_KEY[jobClass]];
   // XEMA-13831: a typecheck task (tsc plus type-aware lint in one node) can grow to the heap the job sets, so its slot follows that heap.
   if (jobClass === JobClass.Typecheck) slotBytes = Math.max(slotBytes, heapLimitBytes + constants.TYPECHECK_OVERHEAD_BYTES);
+  // A host that is busy right now slows the job to one task at a time; only a runner whose ceiling cannot hold one task is refused.
+  let memoryBytes = Math.min(readMemoryCeilingBytes(readFile), Math.max(readMemoryLimitBytes(readFile), constants.RESERVE_BYTES + slotBytes));
+  // A test call holds a jest parent and its workers per task, so its tasks are sized by the memory that is free now, under a cgroup limit too.
+  // A turbo concurrency the job already carries is the runner's own choice and is left alone.
+  const available = constants.TEST_TASKS === undefined || env[EnvVar.TurboConcurrency] ? null : readAvailableBytes(readFile);
+  if (available !== null) memoryBytes = Math.min(memoryBytes, Math.max(available, constants.RESERVE_BYTES + slotBytes));
   const result = deriveParallelism({
-    memoryBytes, cores, constants: { ...constants, SLOT_BYTES: slotBytes }, heapLimitBytes,
+    memoryBytes, cores, constants: { ...constants, SLOT_BYTES: slotBytes }, heapLimitBytes, capTestTasks: available !== null,
     runsTests: jobClass !== JobClass.Build && jobClass !== JobClass.Typecheck && env.XEMA_CI_TESTS !== 'none',
   });
   return { memoryBytes, cores, result };
@@ -357,7 +395,7 @@ export function readMemoryPressure(readFile) {
  * page cache and is printed for reference only.
  */
 export function reportPressure({ readFile }) {
-  const memoryBytes = readMemoryLimitBytes(readFile);
+  const memoryBytes = readMemoryCeilingBytes(readFile);
   const { events, stat, peak } = readMemoryPressure(readFile);
   const gib = (bytes) => (bytes / GIB).toFixed(2);
   return (

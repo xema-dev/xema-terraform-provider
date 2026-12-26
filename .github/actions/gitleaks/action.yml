@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: f3785aa59eda4cfedb0f5d62cecc699e0856cc6bf9fc5893d38eb149e21d17d2
+# source-sha256: c8a22428e7c16d2f2dab04eacaff2e938ba5628f490838e9a74dc718121070af
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -11,6 +11,7 @@ description: >-
   for a typical unit, never the full history), still with the validated config, and a finding fails the step. Inline `gitleaks:allow` comments are never honoured in a range scan.
   The exemptions and rules come from the landing branch only WITH `trusted-config-dir` (a checkout of it): then the config, the base rules and the `.gitleaksignore` are that
   directory's, not the tree's own (see scan-tree.sh). A range scan is refused without it (and without `trusted-base-sha`): the exported tree's own `.gitleaksignore` and config would apply.
+  A HEAD the pinned landing tip already contains (proven by ancestry on a whole history) has nothing left to scan and passes; any other empty range fails.
   The caller's checkout must hold that history (fetch-depth 0) and `working-directory` names the repository's directory in the workspace.
 inputs:
   range-bases:
@@ -141,9 +142,17 @@ runs:
           # `--diff-merges=remerge` prints no patch for an octopus merge (git: "Skipping remerge-diff for octopus merges"), so a key that exists only in its own tree would never be graded: refused.
           octopus="$(git --no-replace-objects -C "${src}" rev-list --min-parents=3 "${base}..${head_sha}")"
           if [ -n "${octopus}" ]; then echo "::error::the range ${base}..HEAD holds an octopus merge (three or more parents): $(echo ${octopus} | tr '\n' ' '): its own changes cannot be graded; merge the branches two at a time"; exit 1; fi
+          # An empty range is legitimate when HEAD is the base, or when the landing tip already contains HEAD (the landing branch moved while the run was queued): that
+          # tip was judged there. Only a proof counts: the ancestry read in the bare clone against the pinned tip, on a whole (not shallow) history.
+          if [ "${count}" = 0 ] && [ "${head_sha}" != "${base_sha}" ]; then
+            shallow="$(git -C "${src}" rev-parse --is-shallow-repository)"
+            if [ "${shallow}" = false ] && git --no-replace-objects -C "${src}" merge-base --is-ancestor "${head_sha}" "${base_sha}"; then
+              echo "gitleaks: ${base_ref} (${base_sha}) already contains HEAD ${head_sha}: judged there, nothing to scan"
+              exit 0
+            fi
+            echo "::error::the range ${base}..HEAD holds 0 commits and ${base_ref} is not proven to contain HEAD (shallow history: ${shallow})"; exit 1
+          fi
           echo "gitleaks: scanning ${base}..HEAD (${count} commits; base ${base_ref})"
-          # An empty range is legitimate only when HEAD is the base itself: anything else means the base is not what it should be.
-          if [ "${count}" = 0 ] && [ "${head_sha}" != "${base_sha}" ]; then echo "::error::the range ${base}..HEAD holds 0 commits but HEAD is not ${base_ref}"; exit 1; fi
           # A finding exits non-zero and fails the step: a secret in a unit never lands (a security refusal).
           # Every commit of the range is graded. A merge is graded for what the merge ITSELF introduces: `--diff-merges=remerge` (git 2.36) shows it as a normal patch against the
           # automatic re-merge of its parents (conflict markers included), so a key that exists only in a conflict resolution is seen, and what a parent already holds is not: `-m`
