@@ -85,7 +85,10 @@ resource "xema_org_model_default" "this" {
 }
 
 # The organization's external directory binding: members are the holders of the
-# claim sources, and each source may grant an org role.
+# claim sources, and each source may grant an org role, biome roles or neither.
+# Role mapping is on here because the binding is created with an org_role on a
+# source; it decides whether invited or administrator-added members get the
+# biome roles too.
 resource "xema_directory_binding" "this" {
   provider_ref          = "entra:00000000-0000-0000-0000-000000000000"
   application_client_id = "11111111-1111-1111-1111-111111111111"
@@ -93,7 +96,8 @@ resource "xema_directory_binding" "this" {
   member_claim = {
     kind = "GROUP"
     sources = [
-      { id = "22222222-2222-2222-2222-222222222222", org_role = "org_member", biome_roles = [{ biome = "field-reporting", role = "sales-rep" }] },
+      { id = "22222222-2222-2222-2222-222222222222", org_role = "org_member" },
+      { id = "33333333-3333-3333-3333-333333333333", biome_roles = [{ biome = "field-reporting", role = "sales-rep" }] },
     ]
   }
 }

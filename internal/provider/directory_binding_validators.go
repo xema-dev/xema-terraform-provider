@@ -61,14 +61,13 @@ func (stringRefPartValidator) ValidateString(_ context.Context, req validator.St
 
 // memberClaimSourcesValidator refuses at plan time the source sets identity-api
 // refuses at apply with DIRECTORY_SOURCES_INVALID: a repeated source id, a
-// repeated claim value, a GROUP source with a value, an APP_ROLE source without
-// one, and org_role set on some sources but not all. The claim value of a GROUP
-// source is its id. It checks nothing while the kind or any source field is
-// unknown.
+// repeated claim value, a GROUP source with a value and an APP_ROLE source
+// without one. The claim value of a GROUP source is its id. It checks nothing
+// while the kind or a source id or value is unknown.
 type memberClaimSourcesValidator struct{}
 
 func (memberClaimSourcesValidator) Description(context.Context) string {
-	return "sources must satisfy identity-api's rules: unique ids and claim values, no value on a GROUP source, a value on every APP_ROLE source, org_role on every source or none"
+	return "sources must satisfy identity-api's rules: unique ids and claim values, no value on a GROUP source, a value on every APP_ROLE source"
 }
 
 func (v memberClaimSourcesValidator) MarkdownDescription(ctx context.Context) string {
@@ -86,7 +85,7 @@ func (memberClaimSourcesValidator) ValidateObject(_ context.Context, req validat
 		return
 	}
 
-	type source struct{ id, value, orgRole types.String }
+	type source struct{ id, value types.String }
 	sources := make([]source, 0, len(set.Elements()))
 	for _, e := range set.Elements() {
 		obj, ok := e.(types.Object)
@@ -97,8 +96,7 @@ func (memberClaimSourcesValidator) ValidateObject(_ context.Context, req validat
 		s := source{}
 		s.id, _ = a["id"].(types.String)
 		s.value, _ = a["value"].(types.String)
-		s.orgRole, _ = a["org_role"].(types.String)
-		if s.id.IsUnknown() || s.value.IsUnknown() || s.orgRole.IsUnknown() {
+		if s.id.IsUnknown() || s.value.IsUnknown() {
 			return
 		}
 		sources = append(sources, s)
@@ -109,7 +107,6 @@ func (memberClaimSourcesValidator) ValidateObject(_ context.Context, req validat
 	}
 	ids := map[string]bool{}
 	claimValues := map[string]bool{}
-	withRole := 0
 	for _, s := range sources {
 		id := s.id.ValueString()
 		claimValue := id
@@ -139,15 +136,5 @@ func (memberClaimSourcesValidator) ValidateObject(_ context.Context, req validat
 		}
 		ids[id] = true
 		claimValues[claimValue] = true
-		if !s.orgRole.IsNull() {
-			withRole++
-		}
-	}
-	if withRole != 0 && withRole != len(sources) {
-		for _, s := range sources {
-			if s.orgRole.IsNull() {
-				refuse(fmt.Sprintf("org_role is set on every source or on none (source %q has none).", s.id.ValueString()))
-			}
-		}
 	}
 }
