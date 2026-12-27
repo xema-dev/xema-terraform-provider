@@ -76,7 +76,7 @@ func newTestFederatedSource(t *testing.T, is *identityServer, assertions Asserti
 	t.Helper()
 	src, err := NewFederatedSource(FederationConfig{
 		APIBaseURL:  is.URL + "/api/",
-		Realm:       "aura",
+		Realm:       "acme",
 		PrincipalID: "sp-1",
 		Assertions:  assertions,
 	}, is.Client())
@@ -100,7 +100,7 @@ func TestFederatedSourceExchangesTheAssertion(t *testing.T) {
 	if is.path != "/api/identity-api/service-principal-federation/token" {
 		t.Errorf("path = %q", is.path)
 	}
-	want := federationRequest{Realm: "aura", PrincipalID: "sp-1", Assertion: "assertion-1"}
+	want := federationRequest{Realm: "acme", PrincipalID: "sp-1", Assertion: "assertion-1"}
 	if len(is.requests) != 1 || is.requests[0] != want {
 		t.Errorf("requests = %+v, want %+v", is.requests, want)
 	}

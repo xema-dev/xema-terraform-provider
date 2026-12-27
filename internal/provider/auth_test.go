@@ -10,7 +10,7 @@ import (
 
 func TestSelectAuthMode(t *testing.T) {
 	cc := authInputs{clientID: "cid", clientSecret: "sec", tokenEndpoint: "https://t/token"}
-	fed := authInputs{servicePrincipalID: "sp-1", realm: "aura", oidcAudience: "xema-federation"}
+	fed := authInputs{servicePrincipalID: "sp-1", realm: "acme", oidcAudience: "xema-federation"}
 
 	tests := []struct {
 		name    string
@@ -35,12 +35,12 @@ func TestSelectAuthMode(t *testing.T) {
 		},
 		{
 			name:    "client_credentials and federated",
-			in:      authInputs{clientID: "cid", clientSecret: "sec", tokenEndpoint: "https://t/token", servicePrincipalID: "sp-1", realm: "aura", oidcAudience: "a"},
+			in:      authInputs{clientID: "cid", clientSecret: "sec", tokenEndpoint: "https://t/token", servicePrincipalID: "sp-1", realm: "acme", oidcAudience: "a"},
 			wantErr: []string{"several credentials", "client_credentials", "federated"},
 		},
 		{
 			name:    "federated without its audience",
-			in:      authInputs{servicePrincipalID: "sp-1", realm: "aura"},
+			in:      authInputs{servicePrincipalID: "sp-1", realm: "acme"},
 			wantErr: []string{"incomplete federated", "XEMA_OIDC_AUDIENCE"},
 		},
 		{
@@ -86,7 +86,7 @@ func TestSelectAuthModeErrorNeverCarriesASecret(t *testing.T) {
 }
 
 func TestFederatedTokenSourceNeedsTheGatewayAndAnAssertionSource(t *testing.T) {
-	in := authInputs{servicePrincipalID: "sp-1", realm: "aura", oidcAudience: "xema-federation"}
+	in := authInputs{servicePrincipalID: "sp-1", realm: "acme", oidcAudience: "xema-federation"}
 	env := func(m map[string]string) func(string) string { return func(k string) string { return m[k] } }
 
 	if _, err := in.tokenSource(authModeFederated, "", env(nil)); err == nil || !strings.Contains(err.Error(), envAPIBaseURL) {
