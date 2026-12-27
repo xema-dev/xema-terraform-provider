@@ -174,11 +174,11 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 									Validators:  []validator.String{stringNonEmptyValidator{}},
 								},
 								"org_role": schema.StringAttribute{
-									Optional:    true,
+									Optional: true,
 									Description: "`org_owner`, `org_admin` or `org_member`: the role this source grants. Absent grants none. " +
 										"With role mapping and the membership gate on, a person who holds only sources without `org_role` is decided as `org_member`: an invited admin is lowered to member at sign-in (an owner set by hand is exempt). " +
 										"This provider cannot set either switch: on create identity-api turns the gate on, and the mapping on when some source has an `org_role`; an update keeps the stored values.",
-									Validators:  []validator.String{stringOneOfValidator{allowed: directoryOrgRoles}},
+									Validators: []validator.String{stringOneOfValidator{allowed: directoryOrgRoles}},
 								},
 								"biome_roles": schema.SetNestedAttribute{
 									Optional: true,
