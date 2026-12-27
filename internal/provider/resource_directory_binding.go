@@ -175,7 +175,9 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 								},
 								"org_role": schema.StringAttribute{
 									Optional:    true,
-									Description: "`org_owner`, `org_admin` or `org_member`: the role this source grants. Absent grants none.",
+									Description: "`org_owner`, `org_admin` or `org_member`: the role this source grants. Absent grants none. " +
+										"With role mapping and the membership gate on, a person who holds only sources without `org_role` is decided as `org_member`: an invited admin is lowered to member at sign-in (an owner set by hand is exempt). " +
+										"This provider cannot set either switch: on create identity-api turns the gate on, and the mapping on when some source has an `org_role`; an update keeps the stored values.",
 									Validators:  []validator.String{stringOneOfValidator{allowed: directoryOrgRoles}},
 								},
 								"biome_roles": schema.SetNestedAttribute{
@@ -184,8 +186,8 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 										"Absent grants none; leave the attribute out rather than setting an empty set. " +
 										"A role no installed biome offers grants nothing until it does, and a role its biome does not list as `directoryAssignable` grants nothing, although the apply succeeds. " +
 										"Needs a control plane that accepts `biomeRoles`: an older one drops the field, so the apply fails with an inconsistent result, no biome role is granted and the rest of the binding is still written. " +
-										"Members the directory added get these roles; invited or administrator-added members get them only while the binding's role mapping is on. " +
-										"This provider cannot set that switch: identity-api turns it on when the binding is created with an `org_role` on some source, and an update keeps the stored value.",
+										"With the membership gate on (the default for a binding this provider creates), an invited or administrator-added member who holds a source is taken over as a directory member at sign-in and gets these roles. " +
+										"Only if the gate was switched off outside Terraform do such members need the binding's role mapping to be on to get them.",
 									Validators: []validator.Set{setMinOneValidator{}},
 									NestedObject: schema.NestedAttributeObject{
 										Attributes: map[string]schema.Attribute{
