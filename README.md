@@ -242,21 +242,28 @@ or key-order differences never show as drift.
 > **`xema_model_resolution_rule`**, which declares an org-level rule only.
 > **`xema_org_model_default`** is the organization's one default model: one per
 > org, set by `model_id`, and destroying it unsets the default.
-> **`xema_directory_binding`** is the organization's one external-directory binding
-> (id is the org id; import with it): `provider_ref`, `application_client_id`, a
-> `member_claim` (`kind` `GROUP` or `APP_ROLE`, and a set of `sources`, at least
-> one: each `{ id?, value?, org_role?, biome_roles? }`, `org_role` being
-> `org_owner`, `org_admin` or `org_member`; `value` is required for `APP_ROLE`
-> and refused for `GROUP`; `biome_roles` is a set of `{ biome, role }`, the
-> biome roles the source grants, needing an identity-api and control plane that
-> accept `biomeRoles`; `id` is required for `GROUP` and optional for `APP_ROLE`,
-> where absent keys the role by its value alone and needs an identity-api that
-> accepts a role without an id: roll identity-api out before applying such a
-> configuration, since an older one refuses it). `sources` is a set, so the
-> order
-> written never drifts against the server's id-sorted answer.
-> Any change updates it in place, and
-> destroying it removes the binding but leaves memberships untouched.
+> **`xema_directory_binding`** is the organization's one external-directory
+> binding (id is the org id; import with it): `provider_ref`,
+> `application_client_id`, a `member_claim` (`kind` `GROUP` or `APP_ROLE`, and a
+> set of `sources`, at least one: each
+> `{ id, value?, org_role?, biome_roles? }`). `org_role` is `org_owner`,
+> `org_admin` or `org_member`, on any of the sources; `value` is required for
+> `APP_ROLE` and refused for `GROUP`. Set `id` on every source: the control
+> plane refuses a source without one today, so an `APP_ROLE` source keyed by its
+> `value` alone cannot be applied yet. `biome_roles` is a set of
+> `{ biome, role }`, the biome roles the source grants. A role its biome does
+> not list as `directoryAssignable` grants nothing although the apply succeeds.
+> It needs an identity-api and a control plane that accept `biomeRoles`: an
+> older control plane drops the field, so the apply fails with an inconsistent
+> result, no biome role is granted and the rest of the binding is still written.
+> **Role mapping:** members the directory added get their biome roles; invited
+> or administrator-added members get them only while the binding's role mapping
+> is on. This provider cannot set that switch: identity-api turns it on when the
+> binding is created with an `org_role` on some source, and an update keeps the
+> stored value, so `biome_roles` alone leaves it off. `sources` is a set, so the
+> order written never drifts against the server's id-sorted answer. Any change
+> updates it in place, and destroying it removes the binding but leaves
+> memberships untouched.
 > **`xema_public_exposure`** (and `data.xema_public_exposure`, which takes no `id`) is the installation's one public-exposure setting
 > (id `installation`; import with that id): the hosts and path prefixes that
 > expose public operations, and their CORS origins. Only the installation owner

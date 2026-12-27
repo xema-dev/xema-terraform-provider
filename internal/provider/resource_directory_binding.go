@@ -126,7 +126,7 @@ func (r *directoryBindingResource) Metadata(_ context.Context, req resource.Meta
 func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
 	resp.Schema = schema.Schema{
 		Description: "The organization's directory binding: ties the org to an external identity directory " +
-			"(for example Microsoft Entra) and maps directory claim sources to org roles. One per organization; " +
+			"(for example Microsoft Entra) and maps directory claim sources to org roles and biome roles. One per organization; " +
 			"every change is an in-place update (the write replaces the binding). Destroying it removes " +
 			"the binding and leaves existing memberships untouched. Managed through identity-api via the " +
 			"control plane. Import with the organization id.",
@@ -165,8 +165,8 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 							Attributes: map[string]schema.Attribute{
 								"id": schema.StringAttribute{
 									Optional: true,
-									Description: "The source id. For a `GROUP` claim: the group's object id (required). For an `APP_ROLE` claim: the app role's id, optional; absent keys the role by its `value` alone, which needs an identity-api that accepts an app role without an id. " +
-										"identity-api answers a value-only role with its value as the id, and the provider reads that back as absent, so it never drifts.",
+									Description: "The source id. For a `GROUP` claim: the group's object id (required). For an `APP_ROLE` claim: the app role's id. " +
+										"Set it for both kinds: the control plane refuses a source without an id today, although the schema and identity-api allow an `APP_ROLE` source keyed by its `value` alone.",
 								},
 								"value": schema.StringAttribute{
 									Optional:    true,
@@ -182,7 +182,10 @@ func (r *directoryBindingResource) Schema(_ context.Context, _ resource.SchemaRe
 									Optional: true,
 									Description: "The biome roles this source grants, each `{ biome, role }`: the named role `<biome>:<role>`. " +
 										"Absent grants none; leave the attribute out rather than setting an empty set. " +
-										"A role no installed biome offers grants nothing until it does.",
+										"A role no installed biome offers grants nothing until it does, and a role its biome does not list as `directoryAssignable` grants nothing, although the apply succeeds. " +
+										"Needs a control plane that accepts `biomeRoles`: an older one drops the field, so the apply fails with an inconsistent result, no biome role is granted and the rest of the binding is still written. " +
+										"Members the directory added get these roles; invited or administrator-added members get them only while the binding's role mapping is on. " +
+										"This provider cannot set that switch: identity-api turns it on when the binding is created with an `org_role` on some source, and an update keeps the stored value.",
 									Validators: []validator.Set{setMinOneValidator{}},
 									NestedObject: schema.NestedAttributeObject{
 										Attributes: map[string]schema.Attribute{

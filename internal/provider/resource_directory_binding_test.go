@@ -19,6 +19,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
@@ -338,12 +339,11 @@ func TestDirectoryBindingMemberClaimRefusals(t *testing.T) {
 		{"group with value", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "value": s("v")}), "g1"},
 		{"app role without value", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1")}), "r1"},
 		{"role on some sources", directoryClaimConfig(s("GROUP"),
-			map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2")}), "g2"},
+			map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2")}), ""},
 		{"repeated app role value", directoryClaimConfig(s("APP_ROLE"),
 			map[string]types.String{"id": s("r1"), "value": s("same")}, map[string]types.String{"id": s("r2"), "value": s("same")}), "r"},
 		{"unknown kind is skipped", directoryClaimConfig(unknown, map[string]types.String{"id": s("g1"), "value": s("v")}), ""},
 		{"unknown value is skipped", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": s("r1"), "value": unknown}, map[string]types.String{"id": s("r2")}), ""},
-		{"unknown role is skipped", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": unknown}, map[string]types.String{"id": s("g2"), "org_role": null}), ""},
 		{"valid group", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": s("g1"), "org_role": s("org_admin")}, map[string]types.String{"id": s("g2"), "org_role": s("org_member")}), ""},
 		{"value-only app role", directoryClaimConfig(s("APP_ROLE"), map[string]types.String{"id": null, "value": s("Admin")}), ""},
 		{"group without id", directoryClaimConfig(s("GROUP"), map[string]types.String{"id": null}), "object id"},
@@ -495,5 +495,101 @@ func TestDirectoryBindingBiomeRoleRefPartsAreValidated(t *testing.T) {
 	}, &resp)
 	if !resp.Diagnostics.HasError() {
 		t.Error("an empty biome_roles set must be refused (it would read back null)")
+	}
+}
+
+// Removing biome_roles from a source sends no biomeRoles and reads back null.
+func TestDirectoryBindingUpdateRemovesBiomeRoles(t *testing.T) {
+	fake := fakeDirectoryBindingControlPlane(t)
+	ctx := context.Background()
+	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
+	var sr resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &sr)
+	obj, planRaw := directoryBindingPlan(t, sr.Schema, "")
+
+	createResp := resource.CreateResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sr.Schema, Raw: planRaw}}, &createResp)
+	if createResp.Diagnostics.HasError() {
+		t.Fatalf("create: %v", createResp.Diagnostics)
+	}
+
+	_, updateRaw := directoryBindingPlan(t, sr.Schema, "org-1")
+	var next directoryBindingModel
+	plan := tfsdk.Plan{Schema: sr.Schema, Raw: updateRaw}
+	if diags := plan.Get(ctx, &next); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
+	claim := next.MemberClaim.Attributes()
+	set, _ := claim["sources"].(types.Set)
+	sources := []attr.Value{}
+	for _, e := range set.Elements() {
+		obj, _ := e.(types.Object)
+		a := obj.Attributes()
+		a["biome_roles"] = flattenBiomeRoles(nil)
+		sources = append(sources, types.ObjectValueMust(directorySourceAttrTypes, a))
+	}
+	next.MemberClaim = types.ObjectValueMust(directoryMemberClaimAttrTypes, map[string]attr.Value{
+		"kind":    claim["kind"],
+		"sources": types.SetValueMust(types.ObjectType{AttrTypes: directorySourceAttrTypes}, sources),
+	})
+	if diags := plan.Set(ctx, &next); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
+
+	updateResp := resource.UpdateResponse{State: createResp.State}
+	r.Update(ctx, resource.UpdateRequest{Plan: plan, State: createResp.State}, &updateResp)
+	if updateResp.Diagnostics.HasError() {
+		t.Fatalf("update: %v", updateResp.Diagnostics)
+	}
+	sentClaim, _ := fake.sent["memberClaim"].(map[string]any)
+	sent, _ := sentClaim["sources"].([]any)
+	if len(sent) != len(directorySourceIDsInConfigOrder) {
+		t.Fatalf("every source must be sent: %#v", sentClaim)
+	}
+	for _, e := range sent {
+		if _, ok := e.(map[string]any)["biomeRoles"]; ok {
+			t.Errorf("removed biome_roles must not be sent: %#v", e)
+		}
+	}
+	var got directoryBindingModel
+	if diags := updateResp.State.Get(ctx, &got); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	if !got.MemberClaim.Equal(next.MemberClaim) {
+		t.Errorf("member_claim drifted after update:\nplanned %v\nread    %v", next.MemberClaim, got.MemberClaim)
+	}
+}
+
+// State written before biome_roles existed decodes with it null and refreshes
+// without a diff.
+func TestDirectoryBindingReadsStateWithoutBiomeRoles(t *testing.T) {
+	fake := fakeDirectoryBindingControlPlane(t)
+	fake.sent = map[string]any{
+		"providerRef":         "entra:tenant-1",
+		"applicationClientId": "app-1",
+		"memberClaim": map[string]any{"kind": "GROUP", "sources": []any{
+			map[string]any{"id": "g1", "orgRole": "org_admin"},
+		}},
+	}
+	ctx := context.Background()
+	r := &directoryBindingResource{client: client.New(fake.URL, "org-1", "tok", fake.Client())}
+	var sr resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &sr)
+
+	old := tfprotov6.RawState{JSON: []byte(`{"id":"org-1","provider_ref":"entra:tenant-1","application_client_id":"app-1",` +
+		`"member_claim":{"kind":"GROUP","sources":[{"id":"g1","value":null,"org_role":"org_admin"}]},` +
+		`"scim_credential_id":null,"authority":"claims"}`)}
+	raw, err := old.Unmarshal(sr.Schema.Type().TerraformType(ctx))
+	if err != nil {
+		t.Fatalf("old state must decode: %v", err)
+	}
+	state := tfsdk.State{Schema: sr.Schema, Raw: raw}
+	readResp := resource.ReadResponse{State: state}
+	r.Read(ctx, resource.ReadRequest{State: state}, &readResp)
+	if readResp.Diagnostics.HasError() {
+		t.Fatalf("read: %v", readResp.Diagnostics)
+	}
+	if !readResp.State.Raw.Equal(raw) {
+		t.Errorf("refresh changed old state:\nbefore %v\nafter  %v", raw, readResp.State.Raw)
 	}
 }
