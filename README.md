@@ -256,14 +256,17 @@ or key-order differences never show as drift.
 > It needs an identity-api and a control plane that accept `biomeRoles`: an
 > older control plane drops the field, so the apply fails with an inconsistent
 > result, no biome role is granted and the rest of the binding is still written.
-> **Role mapping:** members the directory added get their biome roles; invited
-> or administrator-added members get them only while the binding's role mapping
-> is on. This provider cannot set that switch: identity-api turns it on when the
-> binding is created with an `org_role` on some source, and an update keeps the
-> stored value, so `biome_roles` alone leaves it off. `sources` is a set, so the
-> order written never drifts against the server's id-sorted answer. Any change
-> updates it in place, and destroying it removes the binding but leaves
-> memberships untouched.
+> **Switches:** this provider sets neither the membership gate nor the role
+> mapping. On create identity-api turns the gate on, and the mapping on when
+> some source has an `org_role`; an update keeps the stored values. With the
+> gate on, an invited or administrator-added member who holds a source is taken
+> over as a directory member at sign-in and gets its biome roles; only if the
+> gate was switched off outside Terraform do such members need the mapping on to
+> get them. With both on, a person who holds only sources without `org_role` is
+> decided as `org_member`, so an invited admin is lowered to member at sign-in
+> (an owner set by hand is exempt). `sources` is a set, so the order written
+> never drifts against the server's id-sorted answer. Any change updates it in
+> place, and destroying it removes the binding but leaves memberships untouched.
 > **`xema_public_exposure`** (and `data.xema_public_exposure`, which takes no `id`) is the installation's one public-exposure setting
 > (id `installation`; import with that id): the hosts and path prefixes that
 > expose public operations, and their CORS origins. Only the installation owner
