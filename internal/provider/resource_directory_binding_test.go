@@ -107,6 +107,16 @@ func directoryBindingPlan(t *testing.T, sch schema.Schema, id string) (tftypes.O
 	if id != "" {
 		idVal = str(id)
 	}
+	roleType := sourcesType.ElementType.(tftypes.Object).AttributeTypes["biome_roles"].(tftypes.Set)
+	biomeRoles := func(sid string) tftypes.Value {
+		if sid != "grp-a" {
+			return tftypes.NewValue(roleType, nil)
+		}
+		role := func(b, r string) tftypes.Value {
+			return tftypes.NewValue(roleType.ElementType, map[string]tftypes.Value{"biome": str(b), "role": str(r)})
+		}
+		return tftypes.NewValue(roleType, []tftypes.Value{role("field-reporting", "sales-rep"), role("crm", "agent")})
+	}
 	sources := []tftypes.Value{}
 	for _, sid := range directorySourceIDsInConfigOrder {
 		role := null
@@ -115,6 +125,7 @@ func directoryBindingPlan(t *testing.T, sch schema.Schema, id string) (tftypes.O
 		}
 		sources = append(sources, tftypes.NewValue(sourcesType.ElementType, map[string]tftypes.Value{
 			"id": str(sid), "value": null, "org_role": role,
+			"biome_roles": biomeRoles(sid),
 		}))
 	}
 	return obj, tftypes.NewValue(obj, map[string]tftypes.Value{
@@ -166,7 +177,15 @@ func TestDirectoryBindingSpecIsCamelCase(t *testing.T) {
 	if byID["grp-a"]["orgRole"] != "org_admin" {
 		t.Errorf("grp-a must carry its orgRole: %#v", byID["grp-a"])
 	}
+	roles, _ := byID["grp-a"]["biomeRoles"].([]any)
+	if len(roles) != 2 || roles[0].(map[string]any)["biome"] != "crm" || roles[0].(map[string]any)["role"] != "agent" ||
+		roles[1].(map[string]any)["biome"] != "field-reporting" || roles[1].(map[string]any)["role"] != "sales-rep" {
+		t.Errorf("grp-a must carry its biomeRoles as sorted {biome, role}: %#v", byID["grp-a"])
+	}
 	for _, id := range []string{"grp-b", "grp-c"} {
+		if _, ok := byID[id]["biomeRoles"]; ok {
+			t.Errorf("an unset biome_roles must be omitted (an older identity-api rejects it): %#v", byID[id])
+		}
 		if _, ok := byID[id]["orgRole"]; ok {
 			t.Errorf("an unset org_role must be omitted: %#v", byID[id])
 		}
@@ -295,7 +314,7 @@ func TestDirectoryBindingSchema(t *testing.T) {
 func directoryClaimConfig(kind types.String, sources ...map[string]types.String) types.Object {
 	elems := make([]attr.Value, 0, len(sources))
 	for _, s := range sources {
-		value := map[string]attr.Value{"id": types.StringNull(), "value": types.StringNull(), "org_role": types.StringNull()}
+		value := map[string]attr.Value{"id": types.StringNull(), "value": types.StringNull(), "org_role": types.StringNull(), "biome_roles": flattenBiomeRoles(nil)}
 		for k, v := range s {
 			value[k] = v
 		}
@@ -385,6 +404,7 @@ func appRoleRoundTrip(t *testing.T, id tftypes.Value, wantID any) {
 	sourcesType := claimType.AttributeTypes["sources"].(tftypes.Set)
 	source := tftypes.NewValue(sourcesType.ElementType, map[string]tftypes.Value{
 		"id": id, "value": str("Admin"), "org_role": tftypes.NewValue(tftypes.String, nil),
+		"biome_roles": tftypes.NewValue(sourcesType.ElementType.(tftypes.Object).AttributeTypes["biome_roles"], nil),
 	})
 	var planVals map[string]tftypes.Value
 	if err := planRaw.As(&planVals); err != nil {
@@ -440,4 +460,40 @@ func TestDirectoryBindingAppRoleRoundTrip(t *testing.T) {
 // (the server answers its value as the id) without drift.
 func TestDirectoryBindingValueOnlyAppRoleRoundTrip(t *testing.T) {
 	appRoleRoundTrip(t, tftypes.NewValue(tftypes.String, nil), nil)
+}
+
+func TestFlattenBiomeRoles(t *testing.T) {
+	if got := flattenBiomeRoles(nil); !got.IsNull() {
+		t.Errorf("absent must read back null: %v", got)
+	}
+	if got := flattenBiomeRoles([]any{}); !got.IsNull() {
+		t.Errorf("empty must read back null: %v", got)
+	}
+	got := flattenBiomeRoles([]any{map[string]any{"biome": "crm", "role": "agent"}})
+	if len(got.Elements()) != 1 {
+		t.Fatalf("one role expected: %v", got)
+	}
+	if out := expandBiomeRoles(got); len(out) != 1 || out[0].(map[string]any)["role"] != "agent" {
+		t.Errorf("expand must invert flatten: %#v", out)
+	}
+	if out := expandBiomeRoles(flattenBiomeRoles(nil)); out != nil {
+		t.Errorf("null expands to nothing: %#v", out)
+	}
+}
+
+func TestDirectoryBindingBiomeRoleRefPartsAreValidated(t *testing.T) {
+	for in, bad := range map[string]bool{"crm": false, "": true, "a:b": true, ":": true} {
+		var resp validator.StringResponse
+		stringRefPartValidator{}.ValidateString(context.Background(), validator.StringRequest{ConfigValue: types.StringValue(in)}, &resp)
+		if resp.Diagnostics.HasError() != bad {
+			t.Errorf("%q: refused=%v want %v", in, resp.Diagnostics.HasError(), bad)
+		}
+	}
+	var resp validator.SetResponse
+	setMinOneValidator{}.ValidateSet(context.Background(), validator.SetRequest{
+		ConfigValue: types.SetValueMust(types.ObjectType{AttrTypes: directoryBiomeRoleAttrTypes}, nil),
+	}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Error("an empty biome_roles set must be refused (it would read back null)")
+	}
 }

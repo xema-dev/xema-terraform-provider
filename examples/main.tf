@@ -93,7 +93,7 @@ resource "xema_directory_binding" "this" {
   member_claim = {
     kind = "GROUP"
     sources = [
-      { id = "22222222-2222-2222-2222-222222222222", org_role = "org_member" },
+      { id = "22222222-2222-2222-2222-222222222222", org_role = "org_member", biome_roles = [{ biome = "field-reporting", role = "sales-rep" }] },
     ]
   }
 }

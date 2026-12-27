@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `xema_directory_binding` (resource and data source) gains `member_claim.sources[].biome_roles`, an optional set of `{ biome, role }`: the biome roles a source grants, sent as `biomeRoles` and read back. Absent grants none and sends nothing; an empty set is refused at plan time (it would read back absent). `biome` and `role` must be non-empty and contain no `:` (the server reads `<biome>:<role>` as a named role and judges the rest). Needs an identity-api and a control plane that accept `biomeRoles`: set it only after both are live on the target (an older control plane drops the field and the apply fails).
+
 - `xema_connection`: a connection with `scope_tier = "user"` that answers 404 is no longer dropped from the state. Only its owner can see it, so it may still exist: a refresh keeps it with a warning, and a destroy fails and says how its owner deletes it. An `org` connection that answers 404 is still treated as gone.
 
 - `xema_authorization_relationship`: a create over a share (or a guest default) of the same object, relation and subject adopts it (destroy then also ends the sharer's access), and one whose `expires_at` would end that access sooner is refused 409 `expiry_shortens_access`, without a retry; the error says to end or change the share first. The docs said a standing share was never adopted. Needs the control plane and authorization-api that serve share adoption.
