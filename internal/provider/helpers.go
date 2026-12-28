@@ -155,6 +155,10 @@ func sameInstant(a, b string) bool {
 // can fail: without it a failed read after create leaves the object untracked
 // and the next apply creates another. The planned values are kept, unknown ones
 // as null; a successful read replaces them.
+//
+// Only for a create that always makes a new object (or, as xema_project does,
+// records the adoption). Never where create can return or replace an existing
+// object: a failed read would taint it and the next apply would delete it.
 func saveCreated(ctx context.Context, plan tfsdk.Plan, state *tfsdk.State, id string, diags *diag.Diagnostics) {
 	known, err := tftypes.Transform(plan.Raw, func(_ *tftypes.AttributePath, v tftypes.Value) (tftypes.Value, error) {
 		if !v.IsKnown() {

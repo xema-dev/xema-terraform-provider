@@ -298,7 +298,8 @@ func (r *connectionResource) ModifyPlan(ctx context.Context, req resource.Modify
 			"Connection "+state.ID.ValueString()+" (scope_tier = \""+state.ScopeTier.ValueString()+"\") cannot be recreated: "+
 				"the control plane creates org connections only, so a replacement would delete it and then fail. Keep "+
 				"provider_slug, name, scope_tier and credential_kind as imported, or stop managing it with "+
-				"`terraform state rm` and declare the new connection as another resource.")
+				"`terraform state rm`: a new user or project connection is then made on the connector gateway and "+
+				"brought in with `terraform import`, and an org one can be declared as another resource.")
 	}
 }
 

@@ -4,7 +4,7 @@
 
 - `xema_connection`: a plan that would create a `user` or `project` connection is refused, and so is a change that would replace an imported one, before it is deleted.
 
-- A create whose following read fails keeps the new object in the state (Terraform marks it tainted) instead of leaving it untracked, where the next apply made a second one.
+- A create whose following read fails keeps the new object in the state (Terraform marks it tainted) instead of leaving it untracked, where the next apply made a second one. The next apply then deletes and recreates that object; `terraform untaint` avoids it. Directory bindings, guardrails, biome installs and spaces are not saved early, since their create can answer with an existing object and applying again converges.
 
 - `xema_connection`: a connection with `scope_tier = "project"` that answers 404 is treated like a person's own: a refresh keeps it in the state with a warning and a destroy fails, because a caller who may not read it gets the same answer as for one that does not exist.
 

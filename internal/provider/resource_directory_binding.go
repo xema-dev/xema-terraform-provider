@@ -366,7 +366,6 @@ func (r *directoryBindingResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
-	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, directoryBindingKind, handle.PhysicalID)
