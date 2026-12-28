@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## v1.3.0
 
 - `xema_connection`: a connection with `scope_tier = "project"` that answers 404 is treated like a person's own: a refresh keeps it in the state with a warning and a destroy fails, because a caller who may not read it gets the same answer as for one that does not exist.
 
@@ -19,6 +19,8 @@
 - When the control plane saves a resource but refuses to put it in effect, `terraform apply` now shows a "Saved but refused" warning with the refusal's code and message, on create and on update. The resource is kept in state and the apply does not fail. A server that sends no refusal behaves as before.
 
 - New credential mode `refresh_token` for a person's login (`refresh_token`, `refresh_client_id`, `refresh_token_endpoint`): every request takes an access token that is exchanged before it expires, so a biome install longer than the token life completes. A refused exchange is an error asking for a new login. A static `token` is still never renewed.
+
+## v1.2.0 and v1.1.0
 
 - Behaviour change: `token_endpoint`, `api_base_url` (in federated mode) and the GitHub OIDC request URL (`ACTIONS_ID_TOKEN_REQUEST_URL`) must now be `https`, except loopback hosts (`localhost`, `127.0.0.1`, `::1`). An `http` URL is refused at configure, because the credential sent to it would travel unencrypted.
 - `xema_directory_binding`: an `APP_ROLE` source whose `id` equals its `value` is refused at plan time (`an APP_ROLE id equal to its value is redundant; omit id`), since it was read back as absent and drifted.

@@ -92,8 +92,9 @@ func (r *connectionResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"scope_tier": schema.StringAttribute{
 				Required: true,
-				Description: "The owner tier: `org` or `user`. A change replaces the connection. Not every caller can see a " +
-					"`user` or a `project` connection: when one is answered as not found, a refresh keeps it in the " +
+				Description: "The owner tier: `org`, `user` or `project`. Only an `org` connection can be created; a `user` or " +
+					"`project` one comes into the state only by `terraform import`. A change replaces the connection. " +
+					"Not every caller can see a `user` or a `project` connection: when one is answered as not found, a refresh keeps it in the " +
 					"state with a warning and a destroy fails, because it may still exist.",
 				PlanModifiers: replace,
 			},
@@ -150,7 +151,7 @@ func (m connectionModel) notVisible() string {
 	id := m.ID.ValueString()
 	whose, reader, deleter := "a person's own", "Only its owner can see it", "Its owner can delete it with their own login"
 	if m.ScopeTier.ValueString() == connectionTierProject {
-		whose, reader, deleter = "a project's", "A caller who may not read it gets the same answer", "A caller who may read it can delete it"
+		whose, reader, deleter = "a project's", "A caller who may not read it gets the same answer", "An administrator who may delete it can do so"
 	}
 	return "Connection " + id + " is " + whose + " (scope_tier = \"" + m.ScopeTier.ValueString() + "\") and was answered as not found. " +
 		reader + ", so it may still exist and be hidden from this caller. It is kept in the state. " +
