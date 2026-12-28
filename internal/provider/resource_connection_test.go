@@ -47,7 +47,7 @@ func TestConnectionReadNotFound(t *testing.T) {
 		kept bool
 	}{
 		"org":          {types.StringValue("org"), false},
-		"project":      {types.StringValue("project"), false},
+		"project":      {types.StringValue("project"), true},
 		"user":         {types.StringValue("user"), true},
 		"tier unknown": {types.StringNull(), false},
 	} {
@@ -75,7 +75,7 @@ func TestConnectionDeleteNotFound(t *testing.T) {
 		refused bool
 	}{
 		"org":     {types.StringValue("org"), false},
-		"project": {types.StringValue("project"), false},
+		"project": {types.StringValue("project"), true},
 		"user":    {types.StringValue("user"), true},
 	} {
 		t.Run(name, func(t *testing.T) {

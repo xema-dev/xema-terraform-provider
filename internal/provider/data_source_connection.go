@@ -38,7 +38,7 @@ func (d *connectionDataSource) Schema(_ context.Context, _ datasource.SchemaRequ
 			"id":                    schema.StringAttribute{Required: true, Description: "The connector gateway's connection id."},
 			"provider_slug":         schema.StringAttribute{Computed: true, Description: "The external provider."},
 			"name":                  schema.StringAttribute{Computed: true, Description: "The connection's name."},
-			"scope_tier":            schema.StringAttribute{Computed: true, Description: "`org` or `user`."},
+			"scope_tier":            schema.StringAttribute{Computed: true, Description: "`org`, `user` or `project`."},
 			"credential_kind":       schema.StringAttribute{Computed: true, Description: "The declared credential kind."},
 			"endpoint":              schema.StringAttribute{Computed: true, Description: "The connection's endpoint."},
 			"credential_binding_id": schema.StringAttribute{Computed: true, Description: "The bound credential binding id; null while absent or suspended."},

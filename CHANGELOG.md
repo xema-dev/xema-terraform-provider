@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `xema_connection`: a connection with `scope_tier = "project"` that answers 404 is treated like a person's own: a refresh keeps it in the state with a warning and a destroy fails, because a caller who may not read it gets the same answer as for one that does not exist.
+
 - `xema_biome_install`: a refused consent with the reason `not-decided-yet` no longer says to set `accept_permissions = true`: the consent waits for the release that declares what it names. `row-still-held` now states both cases: set `accept_permissions = true` (unless it already is) to approve a pending consent, or apply again once the declaring release is installed.
 
 - `xema_directory_binding` (resource and data source) gains `member_claim.sources[].biome_roles`, an optional set of `{ biome, role }`: the biome roles a source grants, sent as `biomeRoles` and read back. Absent grants none and sends nothing; an empty set is refused at plan time (it would read back absent). `biome` and `role` must be non-empty and contain no `:` (the server reads `<biome>:<role>` as a named role and judges the rest). Needs an identity-api and a control plane that accept `biomeRoles`: set it only after both are live on the target (an older control plane drops the field: the apply fails with an inconsistent result, no biome role is granted and the rest of the binding is still written). A role its biome does not list as `directoryAssignable` grants nothing although the apply succeeds. With the membership gate on (the default on create), invited or administrator-added members who hold a source are taken over as directory members at sign-in and get its biome roles; only if the gate was switched off outside Terraform do they need the role mapping on.
