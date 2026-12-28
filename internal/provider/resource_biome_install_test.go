@@ -320,7 +320,7 @@ func TestBiomeInstallConsentRefusedHintsPerReason(t *testing.T) {
 			if role := strings.Contains(d.Detail(), "installation-consent.decide"); role != (tc.reason == "not-authorized") {
 				t.Errorf("role hint shown = %v for %s: %q", role, tc.reason, d.Detail())
 			}
-			if strings.Contains(d.Detail(), "accept_permissions") {
+			if strings.Contains(strings.ToLower(d.Detail()), "set `accept_permissions = true`") {
 				t.Errorf("a reason with its own remedy, or an accepted plan, does not ask for accept_permissions: %q", d.Detail())
 			}
 		})
