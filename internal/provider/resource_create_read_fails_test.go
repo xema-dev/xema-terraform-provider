@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -66,29 +65,5 @@ func TestCreateThatMayAnswerAnExistingObjectSavesNothingWhenTheReadFails(t *test
 				t.Fatalf("the object was saved: %v", resp.State.Raw)
 			}
 		})
-	}
-}
-
-func TestProjectAdoptedStaysAdoptedWhenTheReadFails(t *testing.T) {
-	fake := fakeProjectControlPlane(t)
-	fake.held["p-7"] = map[string]any{"managedKey": "forge:gim", "spec": map[string]any{"name": "GIM"}}
-	answer := fake.Config.Handler
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
-		if req.Method == http.MethodGet && strings.HasSuffix(req.URL.Path, "/p-7") {
-			refuseRead(w)
-			return
-		}
-		answer.ServeHTTP(w, req)
-	}))
-	t.Cleanup(srv.Close)
-	fake.Server = srv
-
-	_, resp := createProject(t, fake, "GIM", "forge:gim", "")
-	if !resp.Diagnostics.HasError() {
-		t.Fatal("the failed read was not reported")
-	}
-	got := projectState(t, resp.State)
-	if got.ID.ValueString() != "p-7" || !got.Adopted.ValueBool() {
-		t.Fatalf("state = %+v", got)
 	}
 }

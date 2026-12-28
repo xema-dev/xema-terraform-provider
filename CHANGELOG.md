@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.3.2
+
+- `xema_biome_install`: a refused consent with the reason `launch-needs-person`, `run-root-approver-not-a-member` or `run-root-stopped` says what to do; the advice for `held-needs-person` and `release-not-accepted` is corrected.
+
 ## v1.3.1
 
 - `xema_biome_install`: a refused consent with the reason `held-needs-person` or `release-not-accepted` says what to do.
