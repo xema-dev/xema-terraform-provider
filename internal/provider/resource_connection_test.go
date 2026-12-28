@@ -73,10 +73,11 @@ func TestConnectionDeleteNotFound(t *testing.T) {
 	for name, tc := range map[string]struct {
 		tier    types.String
 		refused bool
+		says    string
 	}{
-		"org":     {types.StringValue("org"), false},
-		"project": {types.StringValue("project"), true},
-		"user":    {types.StringValue("user"), true},
+		"org":     {types.StringValue("org"), false, ""},
+		"project": {types.StringValue("project"), true, "An administrator who may delete it can do so (DELETE /org-connections/conn-1"},
+		"user":    {types.StringValue("user"), true, "Its owner can delete it with their own login"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			ctx := context.Background()
@@ -88,6 +89,9 @@ func TestConnectionDeleteNotFound(t *testing.T) {
 			}
 			if tc.refused && !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "may still exist") {
 				t.Fatalf("the refusal claims more than a 404 proves: %v", resp.Diagnostics)
+			}
+			if tc.refused && !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), tc.says) {
+				t.Fatalf("the refusal does not name who may delete it: %v", resp.Diagnostics)
 			}
 		})
 	}
