@@ -20,8 +20,11 @@ import (
 // connectionKind is the XemaResourceKind wire value of a connection.
 const connectionKind = "connection"
 
-// connectionTierUser is the scope_tier of a person's own connection.
-const connectionTierUser = "user"
+// The scope_tier values whose connections not every caller may read.
+const (
+	connectionTierUser    = "user"
+	connectionTierProject = "project"
+)
 
 var (
 	_ resource.Resource                = (*connectionResource)(nil)
@@ -89,9 +92,9 @@ func (r *connectionResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			},
 			"scope_tier": schema.StringAttribute{
 				Required: true,
-				Description: "The owner tier: `org` or `user`. A change replaces the connection. Only its owner can see a " +
-					"`user` connection: when it is answered as not found, a refresh keeps it in the state with a " +
-					"warning and a destroy fails, because it may still exist.",
+				Description: "The owner tier: `org` or `user`. A change replaces the connection. Not every caller can see a " +
+					"`user` or a `project` connection: when one is answered as not found, a refresh keeps it in the " +
+					"state with a warning and a destroy fails, because it may still exist.",
 				PlanModifiers: replace,
 			},
 			"credential_kind": schema.StringAttribute{
@@ -132,18 +135,26 @@ func (r *connectionResource) Configure(_ context.Context, req resource.Configure
 }
 
 // goneOn404 reports whether a 404 for this connection means it no longer exists.
-// A person's own connection answers 404 to every other caller too, so for that
-// tier a 404 proves nothing.
+// A person's own or a project's connection answers 404 to a caller who may not
+// read it too, so for those tiers a 404 proves nothing.
 func (m connectionModel) goneOn404() bool {
-	return m.ScopeTier.ValueString() != connectionTierUser
+	switch m.ScopeTier.ValueString() {
+	case connectionTierUser, connectionTierProject:
+		return false
+	}
+	return true
 }
 
 // notVisible explains a 404 that does not prove the connection is gone.
 func (m connectionModel) notVisible() string {
 	id := m.ID.ValueString()
-	return "Connection " + id + " is a person's own (scope_tier = \"user\") and was answered as not found. " +
-		"Only its owner can see it, so it may still exist and be hidden from this caller. It is kept in the state. " +
-		"Its owner can delete it with their own login (DELETE /org-connections/" + id + " on the connector gateway); " +
+	whose, reader, deleter := "a person's own", "Only its owner can see it", "Its owner can delete it with their own login"
+	if m.ScopeTier.ValueString() == connectionTierProject {
+		whose, reader, deleter = "a project's", "A caller who may not read it gets the same answer", "A caller who may read it can delete it"
+	}
+	return "Connection " + id + " is " + whose + " (scope_tier = \"" + m.ScopeTier.ValueString() + "\") and was answered as not found. " +
+		reader + ", so it may still exist and be hidden from this caller. It is kept in the state. " +
+		deleter + " (DELETE /org-connections/" + id + " on the connector gateway); " +
 		"once it is gone, remove it from the state with `terraform state rm`."
 }
 
@@ -253,8 +264,8 @@ func (r *connectionResource) Update(ctx context.Context, req resource.UpdateRequ
 }
 
 // Delete removes the connection. A 404 is success only where it proves the
-// connection is gone; for a person's own connection it is an error, which keeps
-// the state.
+// connection is gone; for a person's own or a project's connection it is an
+// error, which keeps the state.
 func (r *connectionResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state connectionModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
