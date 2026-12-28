@@ -316,8 +316,9 @@ or key-order differences never show as drift.
 > `installation-read-not-authorized` (allow it to read the org's biome
 > installations on Biome Host), `not-authenticated` (renew the token),
 > `unavailable` (retry), `not-decided-yet` (the consent waits for the release that
-> declares what it names; apply again once it is installed), `row-still-held` (an
-> administrator approves the pending consent), and a consent that moved or was
+> declares what it names; apply again once it is installed), `row-still-held` (set
+> `accept_permissions = true` to approve a pending consent; one that waits for a
+> declaring release is approvable only once that is installed), and a consent that moved or was
 > settled (apply again);
 > any other reason is quoted as sent.
 > `CONTROL_PLANE_BIOME_INSTALL_CONSENT_REFUSAL_UNMAPPED` (502) is a consent

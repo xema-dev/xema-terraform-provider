@@ -298,7 +298,7 @@ func TestBiomeInstallConsentRefusedHintsPerReason(t *testing.T) {
 		{reason: "eligibility-expired", accept: accepted, want: "plan the install afresh"},
 		{reason: "not-authenticated", accept: nil, want: "XEMA_TOKEN"},
 		{reason: "not-decided-yet", accept: nil, want: "not decided yet"},
-		{reason: "row-still-held", accept: nil, want: "An administrator approves the pending consent"},
+		{reason: "row-still-held", accept: accepted, want: "waits for the release that declares what it names"},
 		{reason: "authority-unrepresentable", accept: accepted, want: ""},
 		{reason: "store-ceiling-refused", accept: accepted, want: ""},
 	} {
@@ -328,15 +328,23 @@ func TestBiomeInstallConsentRefusedHintsPerReason(t *testing.T) {
 }
 
 func TestConsentNotDecidedYetNeverSuggestsAcceptPermissions(t *testing.T) {
-	for reason, want := range map[string]string{
-		"not-decided-yet": "not decided yet",
-		"row-still-held":  "An administrator approves the pending consent",
-	} {
-		for _, accept := range []types.Bool{types.BoolValue(false), types.BoolValue(true)} {
-			_, detail := biomeInstallConsentRefused(&client.APIError{Reason: reason, Stage: consentStageBeforeRun}, accept)
-			if !strings.Contains(detail, want) || strings.Contains(detail, "accept_permissions") {
-				t.Errorf("unexpected detail for %s: %s", reason, detail)
-			}
+	for _, accept := range []types.Bool{types.BoolValue(false), types.BoolValue(true)} {
+		_, detail := biomeInstallConsentRefused(&client.APIError{Reason: "not-decided-yet", Stage: consentStageBeforeRun}, accept)
+		if !strings.Contains(detail, "not decided yet") || strings.Contains(detail, "accept_permissions") {
+			t.Fatalf("unexpected detail: %s", detail)
+		}
+	}
+}
+
+func TestConsentRowStillHeldNamesBothCases(t *testing.T) {
+	const approve = "set `accept_permissions = true` to approve it"
+	for _, accept := range []types.Bool{types.BoolNull(), types.BoolValue(false), types.BoolValue(true)} {
+		_, detail := biomeInstallConsentRefused(&client.APIError{Reason: "row-still-held", Stage: consentStageBeforeRun}, accept)
+		if got := strings.Contains(detail, approve); got == accept.ValueBool() {
+			t.Errorf("accept %v: approve remedy shown = %v: %s", accept, got, detail)
+		}
+		if !strings.Contains(detail, "waits for the release that declares what it names") {
+			t.Errorf("accept %v: detail names no release to wait for: %s", accept, detail)
 		}
 	}
 }

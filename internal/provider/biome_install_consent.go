@@ -71,8 +71,9 @@ var consentMovedReasons = map[string]bool{
 }
 
 // consentReasonHint is the remedy a reason names on its own, or "" when the
-// reason has none and is only quoted.
-func consentReasonHint(reason string) string {
+// reason has none and is only quoted. accept is the resource's
+// accept_permissions, so a hint never asks for what is already set.
+func consentReasonHint(reason string, accept bool) string {
 	switch {
 	case reason == consentReasonNotAuthorized:
 		return " The credential may not decide consent in this org: give it a role holding `" +
@@ -89,8 +90,12 @@ func consentReasonHint(reason string) string {
 		return " The consent is not decided yet: it waits for the release that declares what it names, so nobody " +
 			"can approve it and nothing is given. Apply again once that release is installed."
 	case reason == consentReasonRowStillHeld:
-		return " An administrator approves the pending consent; one that waits for a release to declare what it names " +
-			"cannot be approved until that release is installed."
+		const undeclared = "waits for the release that declares what it names, nobody can approve it yet: apply " +
+			"again once that release is installed."
+		if accept {
+			return " `accept_permissions` is already true. If the consent " + undeclared
+		}
+		return " If the consent is pending, set `accept_permissions = true` to approve it. If it " + undeclared
 	case consentMovedReasons[reason]:
 		return " The consent moved or was settled while it was decided; apply again to plan the install afresh, " +
 			"and review the grant set it shows."
@@ -128,7 +133,7 @@ func biomeInstallConsentRefused(apiErr *client.APIError, accept types.Bool) (str
 	if consentRefusalRan(apiErr) {
 		detail := fmt.Sprintf("The control plane ran the install, but the grant consent it asked for was not "+
 			"given (%s, stop reason: %s).", apiErr.Code, reason) + consentRefusalOutcome(apiErr)
-		if hint := consentReasonHint(apiErr.Reason); hint != "" {
+		if hint := consentReasonHint(apiErr.Reason, accept.ValueBool()); hint != "" {
 			detail += hint
 		} else {
 			detail += " Decide the pending consent with a credential allowed to decide consent in this org."
@@ -137,7 +142,7 @@ func biomeInstallConsentRefused(apiErr *client.APIError, accept types.Bool) (str
 	}
 	detail := fmt.Sprintf("The control plane did not give the grant consent the install plan asks for (%s, "+
 		"stop reason: %s).", apiErr.Code, reason) + consentRefusalOutcome(apiErr)
-	if hint := consentReasonHint(apiErr.Reason); hint != "" {
+	if hint := consentReasonHint(apiErr.Reason, accept.ValueBool()); hint != "" {
 		return "Biome install consent refused", detail + hint
 	}
 	if !accept.ValueBool() {
