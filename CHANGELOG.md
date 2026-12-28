@@ -1,8 +1,10 @@
 # Changelog
 
-## v1.3.0
+## v1.3.1
 
 - `xema_connection`: a connection with `scope_tier = "project"` that answers 404 is treated like a person's own: a refresh keeps it in the state with a warning and a destroy fails, because a caller who may not read it gets the same answer as for one that does not exist.
+
+## v1.3.0
 
 - `xema_biome_install`: a refused consent with the reason `not-decided-yet` no longer says to set `accept_permissions = true`: the consent waits for the release that declares what it names. `row-still-held` now states both cases: set `accept_permissions = true` (unless it already is) to approve a pending consent, or apply again once the declaring release is installed.
 
