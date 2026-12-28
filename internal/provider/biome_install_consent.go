@@ -55,7 +55,7 @@ const (
 	consentReasonReleaseNotAccepted = "release-not-accepted"
 
 	// consentReasonLaunchNeedsPerson: the consent adds a launch made with
-	// nobody present.
+	// nobody present, or a deployment guardrail.
 	consentReasonLaunchNeedsPerson = "launch-needs-person"
 	// consentReasonRunRootApproverNotAMember: only the run root is left to
 	// ask, and whoever approves opens it and answers for it.
@@ -120,14 +120,16 @@ func consentReasonHint(reason string, accept bool) string {
 			"the request cannot be approved. The release may be another biome's, and its publisher may have to " +
 			"act; apply again once an accepted release is published."
 	case reason == consentReasonLaunchNeedsPerson:
-		return " Why: the consent adds a launch made with nobody present, which no role lets this credential " +
-			"approve; an organization administrator approves the pending request in the console, then apply again."
+		return " Why: the consent adds a launch made with nobody present, or a deployment guardrail; an " +
+			"organization administrator approves the pending request in the console, then apply again."
 	case reason == consentReasonRunRootApproverNotAMember:
-		return " Why: whoever approves this answers for the installation's run root, and no role cures it; a " +
-			"person who is a member of the organization approves the request, then apply again."
+		return " Why: whoever approves this answers for the installation's run root, and no role cures it; only " +
+			"an organization administrator who is a member of the organization can approve it, in the console; " +
+			"then apply again."
 	case reason == consentReasonRunRootStopped:
 		return " Why: a person ended or suspended the installation's run root, so applying again alone changes " +
-			"nothing; a person approves the installation's consent, then apply again."
+			"nothing; only an organization administrator who is a member of the organization can approve the " +
+			"installation's consent, in the console; then apply again."
 	case consentMovedReasons[reason]:
 		return " The consent moved or was settled while it was decided; apply again to plan the install afresh, " +
 			"and review the grant set it shows."
