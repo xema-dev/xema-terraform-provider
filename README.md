@@ -317,10 +317,10 @@ or key-order differences never show as drift.
 > installations on Biome Host), `not-authenticated` (renew the token),
 > `unavailable` (retry), `not-decided-yet` (the consent waits for the release that
 > declares what it names; apply again once it is installed), `held-needs-person`
-> and `launch-needs-person` (an organization administrator approves it in the
-> console, then apply again), `run-root-approver-not-a-member` (a member of the
-> organization approves it), `run-root-stopped` (a person approves the
-> installation's consent again), `release-not-accepted` (the registry has not
+> and `launch-needs-person` (also answered for a deployment guardrail; an
+> organization administrator approves it in the console, then apply again),
+> `run-root-approver-not-a-member` and `run-root-stopped` (only an organization
+> administrator who is a member can approve, in the console), `release-not-accepted` (the registry has not
 > accepted a named release; its publisher may have to act), `row-still-held` (set
 > `accept_permissions = true` to approve a pending consent; one that waits for a
 > declaring release is approvable only once that is installed), and a consent that moved or was
