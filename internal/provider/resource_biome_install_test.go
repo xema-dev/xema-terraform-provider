@@ -17,6 +17,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/defaults"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/xema-dev/xema-terraform-provider/internal/client"
@@ -217,8 +218,8 @@ func TestBiomeInstallAcceptPermissionsNeverReplaces(t *testing.T) {
 func TestBiomeInstallConsentRefusedNamesTheRemedy(t *testing.T) {
 	refusal := map[string]any{
 		"code":    "CONTROL_PLANE_BIOME_INSTALL_CONSENT_REFUSED",
-		"reason":  "row-still-held",
-		"message": "The lifecycle install of 'slack-connector' needs a grant consent that was not given (row-still-held); nothing ran.",
+		"reason":  "authority-unrepresentable",
+		"message": "The lifecycle install of 'slack-connector' needs a grant consent that was not given (authority-unrepresentable); nothing ran.",
 	}
 	for _, tc := range []struct {
 		name       string
@@ -237,7 +238,7 @@ func TestBiomeInstallConsentRefusedNamesTheRemedy(t *testing.T) {
 			if d.Summary() != "Biome install consent refused" {
 				t.Errorf("summary = %q", d.Summary())
 			}
-			if !strings.Contains(d.Detail(), "stop reason: row-still-held") {
+			if !strings.Contains(d.Detail(), "stop reason: authority-unrepresentable") {
 				t.Errorf("detail names no stop reason: %q", d.Detail())
 			}
 			if got := strings.Contains(d.Detail(), "Set `accept_permissions = true`"); got != tc.wantRemedy {
@@ -296,6 +297,8 @@ func TestBiomeInstallConsentRefusedHintsPerReason(t *testing.T) {
 		{reason: "admission-moved", accept: accepted, want: "plan the install afresh"},
 		{reason: "eligibility-expired", accept: accepted, want: "plan the install afresh"},
 		{reason: "not-authenticated", accept: nil, want: "XEMA_TOKEN"},
+		{reason: "not-decided-yet", accept: nil, want: "not decided yet"},
+		{reason: "row-still-held", accept: nil, want: "An administrator approves the pending consent"},
 		{reason: "authority-unrepresentable", accept: accepted, want: ""},
 		{reason: "store-ceiling-refused", accept: accepted, want: ""},
 	} {
@@ -321,6 +324,20 @@ func TestBiomeInstallConsentRefusedHintsPerReason(t *testing.T) {
 				t.Errorf("a reason with its own remedy, or an accepted plan, does not ask for accept_permissions: %q", d.Detail())
 			}
 		})
+	}
+}
+
+func TestConsentNotDecidedYetNeverSuggestsAcceptPermissions(t *testing.T) {
+	for reason, want := range map[string]string{
+		"not-decided-yet": "not decided yet",
+		"row-still-held":  "An administrator approves the pending consent",
+	} {
+		for _, accept := range []types.Bool{types.BoolValue(false), types.BoolValue(true)} {
+			_, detail := biomeInstallConsentRefused(&client.APIError{Reason: reason, Stage: consentStageBeforeRun}, accept)
+			if !strings.Contains(detail, want) || strings.Contains(detail, "accept_permissions") {
+				t.Errorf("unexpected detail for %s: %s", reason, detail)
+			}
+		}
 	}
 }
 

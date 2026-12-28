@@ -304,7 +304,8 @@ or key-order differences never show as drift.
 > (through the credential's own consent door), and runs the install bound to
 > that plan. Unset means false: an install whose plan needs consent is then
 > refused before it runs (`CONTROL_PLANE_BIOME_INSTALL_CONSENT_REFUSED`, with its
-> stop reason), and the error says to set `accept_permissions = true`. A grant
+> stop reason), and the error says to set `accept_permissions = true` when the
+> reason names no remedy of its own. A grant
 > set that changed since it was planned is never approved unseen; review it and
 > apply again. The refusal's `stage` says whether the install ran: `after-run`
 > (or the reason `after-run-consent-not-given`) means its installation exists
@@ -314,7 +315,10 @@ or key-order differences never show as drift.
 > credential a role holding `authorization:installation-consent.decide@1`),
 > `installation-read-not-authorized` (allow it to read the org's biome
 > installations on Biome Host), `not-authenticated` (renew the token),
-> `unavailable` (retry), and a consent that moved or was settled (apply again);
+> `unavailable` (retry), `not-decided-yet` (the consent waits for the release that
+> declares what it names; apply again once it is installed), `row-still-held` (an
+> administrator approves the pending consent), and a consent that moved or was
+> settled (apply again);
 > any other reason is quoted as sent.
 > `CONTROL_PLANE_BIOME_INSTALL_CONSENT_REFUSAL_UNMAPPED` (502) is a consent
 > refusal control-plane could not map: report it; its stage reads the same way.
