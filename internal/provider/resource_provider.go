@@ -170,6 +170,7 @@ func (r *providerResource) Create(ctx context.Context, req resource.CreateReques
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	// Read back to populate server-defaulted computed fields (auth_type,

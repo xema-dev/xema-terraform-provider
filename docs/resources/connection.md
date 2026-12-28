@@ -39,7 +39,7 @@ resource "xema_connection" "github" {
 
 - `provider_slug` (String) The external provider the connection is to. A change replaces the connection.
 - `name` (String) The connection's name. A change replaces the connection.
-- `scope_tier` (String) `org`, `user` or `project`. Only an `org` connection can be created; a `user` or `project` one comes into the state only by `terraform import`. A change replaces the connection. Not every caller can see a `user` or a `project` connection: when one is answered as not found, a refresh keeps it in the state with a warning and a destroy fails, because it may still exist.
+- `scope_tier` (String) `org`, `user` or `project`. Only an `org` connection can be created; a `user` or `project` one comes into the state only by `terraform import`, and a change that would replace it is refused at plan time. A change replaces an `org` connection. Not every caller can see a `user` or a `project` connection: when one is answered as not found, a refresh keeps it in the state with a warning and a destroy fails, because it may still exist.
 - `credential_kind` (String) The credential kind the connection declares; the bound binding must be of this kind. A change replaces the connection.
 - `credential_binding_id` (String) The id of an existing credential binding. Updates in place.
 

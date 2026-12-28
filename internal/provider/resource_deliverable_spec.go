@@ -270,6 +270,7 @@ func (r *deliverableSpecResource) Create(ctx context.Context, req resource.Creat
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, deliverableSpecKind, handle.PhysicalID)
