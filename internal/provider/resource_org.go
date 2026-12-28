@@ -241,6 +241,7 @@ func (r *orgResource) Create(ctx context.Context, req resource.CreateRequest, re
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	plan.ID = types.StringValue(handle.PhysicalID)
 	if summary, detail, warn := ownerOutcomeWarning(handle.Owner); warn {
 		resp.Diagnostics.AddWarning(summary, detail)

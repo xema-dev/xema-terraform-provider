@@ -30,6 +30,7 @@ var (
 	_ resource.Resource                = (*connectionResource)(nil)
 	_ resource.ResourceWithConfigure   = (*connectionResource)(nil)
 	_ resource.ResourceWithImportState = (*connectionResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*connectionResource)(nil)
 )
 
 type connectionResource struct {
@@ -93,7 +94,8 @@ func (r *connectionResource) Schema(_ context.Context, _ resource.SchemaRequest,
 			"scope_tier": schema.StringAttribute{
 				Required: true,
 				Description: "The owner tier: `org`, `user` or `project`. Only an `org` connection can be created; a `user` or " +
-					"`project` one comes into the state only by `terraform import`. A change replaces the connection. " +
+					"`project` one comes into the state only by `terraform import`, and a change that would replace it " +
+					"is refused at plan time. A change replaces an `org` connection. " +
 					"Not every caller can see a `user` or a `project` connection: when one is answered as not found, a refresh keeps it in the " +
 					"state with a warning and a destroy fails, because it may still exist.",
 				PlanModifiers: replace,
@@ -216,6 +218,7 @@ func (r *connectionResource) Create(ctx context.Context, req resource.CreateRequ
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	r.finish(ctx, &plan, handle.PhysicalID, &resp.Diagnostics, func(m *connectionModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
 	})
@@ -262,6 +265,41 @@ func (r *connectionResource) Update(ctx context.Context, req resource.UpdateRequ
 	r.finish(ctx, &plan, id, &resp.Diagnostics, func(m *connectionModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
 	})
+}
+
+// ModifyPlan refuses, before anything is deleted, what needs a user or project
+// connection to be created: the control plane creates org connections only, so
+// those come by import and a replacement would delete one and then be refused.
+func (r *connectionResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.Plan.Raw.IsNull() {
+		return
+	}
+	var plan connectionModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if req.State.Raw.IsNull() {
+		if tier := plan.ScopeTier.ValueString(); tier == connectionTierUser || tier == connectionTierProject {
+			resp.Diagnostics.AddAttributeError(path.Root("scope_tier"), "Only an org connection can be created",
+				"A connection with scope_tier = \""+tier+"\" cannot be created or recreated here. Create it on the "+
+					"connector gateway and bring it in with `terraform import`.")
+		}
+		return
+	}
+	var state connectionModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || state.goneOn404() {
+		return
+	}
+	if !plan.Provider.Equal(state.Provider) || !plan.Name.Equal(state.Name) ||
+		!plan.ScopeTier.Equal(state.ScopeTier) || !plan.CredentialKind.Equal(state.CredentialKind) {
+		resp.Diagnostics.AddError("Imported connection cannot be replaced",
+			"Connection "+state.ID.ValueString()+" (scope_tier = \""+state.ScopeTier.ValueString()+"\") cannot be recreated: "+
+				"the control plane creates org connections only, so a replacement would delete it and then fail. Keep "+
+				"provider_slug, name, scope_tier and credential_kind as imported, or stop managing it with "+
+				"`terraform state rm` and declare the new connection as another resource.")
+	}
 }
 
 // Delete removes the connection. A 404 is success only where it proves the

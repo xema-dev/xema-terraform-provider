@@ -176,6 +176,9 @@ func (r *projectResource) Create(ctx context.Context, req resource.CreateRequest
 			fmt.Sprintf("project %s was answered with managed key %q, not the configured %q.", handle.PhysicalID, handle.ManagedKey, key))
 		return
 	}
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
+	// Destroying an adopted project leaves it in place, also when a later step fails.
+	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("adopted"), adopted)...)
 
 	res, err := r.client.Read(ctx, projectKind, handle.PhysicalID)
 	if err != nil {

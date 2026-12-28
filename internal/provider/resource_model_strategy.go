@@ -171,6 +171,7 @@ func (r *modelStrategyResource) Create(ctx context.Context, req resource.CreateR
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	plan.ID = types.StringValue(handle.PhysicalID)
 
 	res, err := r.client.Read(ctx, modelStrategyKind, handle.PhysicalID)

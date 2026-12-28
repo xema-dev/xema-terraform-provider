@@ -2,6 +2,10 @@
 
 ## v1.3.1
 
+- `xema_connection`: a plan that would create a `user` or `project` connection is refused, and so is a change that would replace an imported one, before it is deleted.
+
+- A create whose following read fails keeps the new object in the state (Terraform marks it tainted) instead of leaving it untracked, where the next apply made a second one.
+
 - `xema_connection`: a connection with `scope_tier = "project"` that answers 404 is treated like a person's own: a refresh keeps it in the state with a warning and a destroy fails, because a caller who may not read it gets the same answer as for one that does not exist.
 
 ## v1.3.0
@@ -22,20 +26,23 @@
 
 - New credential mode `refresh_token` for a person's login (`refresh_token`, `refresh_client_id`, `refresh_token_endpoint`): every request takes an access token that is exchanged before it expires, so a biome install longer than the token life completes. A refused exchange is an error asking for a new login. A static `token` is still never renewed.
 
-## v1.2.0 and v1.1.0
+## v1.2.0
 
 - Behaviour change: `token_endpoint`, `api_base_url` (in federated mode) and the GitHub OIDC request URL (`ACTIONS_ID_TOKEN_REQUEST_URL`) must now be `https`, except loopback hosts (`localhost`, `127.0.0.1`, `::1`). An `http` URL is refused at configure, because the credential sent to it would travel unencrypted.
+
 - `xema_directory_binding`: an `APP_ROLE` source whose `id` equals its `value` is refused at plan time (`an APP_ROLE id equal to its value is redundant; omit id`), since it was read back as absent and drifted.
 
 - `xema_directory_binding`: an `APP_ROLE` source can be declared by `value` alone, `member_claim.sources[].id` being optional for it (still required for `GROUP`). An unset id is not sent, and the id identity-api answers for a value-only role (its value) is read back as absent, so there is no drift. A value-only role needs identity-api with this change live on the target: an older identity-api refuses a role without an id, so roll out identity-api (readers) before applying (writers). The control plane does not accept a source without an id yet, so such a configuration cannot be applied until it does.
 
 - Federated mode, with no stored secret: set `service_principal_id`, `realm` and `oidc_audience` (`XEMA_SERVICE_PRINCIPAL_ID`, `XEMA_REALM`, `XEMA_OIDC_AUDIENCE`) and `api_base_url`. The provider takes the CI platform's OIDC token (GitHub Actions `ACTIONS_ID_TOKEN_REQUEST_URL` and `ACTIONS_ID_TOKEN_REQUEST_TOKEN`, else the file named by `XEMA_OIDC_TOKEN_FILE`), exchanges it at identity-api `/service-principal-federation/token` for a service token, and exchanges a fresh one before it expires. It is the third credential mode: exactly one of static token, client_credentials or federated applies.
 
+## v1.1.0
+
 - The provider authenticates in exactly one mode, each by its complete set of inputs: a static `token` / `XEMA_TOKEN`, or client_credentials with the new `client_id`, `client_secret` (sensitive) and `token_endpoint` attributes (`XEMA_CLIENT_ID`, `XEMA_CLIENT_SECRET`, `XEMA_TOKEN_ENDPOINT`). client_credentials requests scope `audience:platform` and mints a new token before the current one expires, so a long apply no longer outlives its token. No mode, a partial set or several modes is a configuration error naming the variables. A configuration that sets only `token` is unchanged.
 
-- Deprecation: the `xema_role_assignment` state mover (`moved {}` onto `xema_authorization_binding`) is kept through v1.x and removed in v2.0.0. Apply on v1.x before upgrading to v2.0.0.
-
 ## v1.0.0
+
+- Deprecation: the `xema_role_assignment` state mover (`moved {}` onto `xema_authorization_binding`) is kept through v1.x and removed in v2.0.0. Apply on v1.x before upgrading to v2.0.0.
 
 - **Breaking:** `xema_role_assignment` (resource and data source) and `xema_standing_grant` are removed; both are now an `xema_authorization_binding`. This is a major version so `~> 0.14` does not pick it up.
   - `xema_role_assignment`: add `moved { from = xema_role_assignment.x  to = xema_authorization_binding.x }` and replace the resource block by an `xema_authorization_binding` (a service principal is `principal = { kind = "subject", ref = "service-principal:<id>" }`). The binding id is kept and no API call is made. The `moved {}` between resource types needs Terraform 1.8 or later.

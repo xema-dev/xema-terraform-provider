@@ -106,3 +106,77 @@ func TestConnectionDeleteRefusedStaysAnError(t *testing.T) {
 		t.Fatal("a refused delete was reported as done")
 	}
 }
+
+func TestConnectionModifyPlan(t *testing.T) {
+	ctx := context.Background()
+	var sr resource.SchemaResponse
+	(&connectionResource{}).Schema(ctx, resource.SchemaRequest{}, &sr)
+	null := tftypes.NewValue(sr.Schema.Type().TerraformType(ctx), nil)
+	held := func(tier, name string) tftypes.Value {
+		state := tfsdk.State{Schema: sr.Schema, Raw: null}
+		m := &connectionModel{ID: types.StringValue("conn-1"), ScopeTier: types.StringValue(tier), Name: types.StringValue(name)}
+		if diags := state.Set(ctx, m); diags.HasError() {
+			t.Fatalf("state: %v", diags)
+		}
+		return state.Raw
+	}
+	for name, tc := range map[string]struct {
+		state, plan tftypes.Value
+		refused     bool
+	}{
+		"new org":            {null, held("org", "a"), false},
+		"new user":           {null, held("user", "a"), true},
+		"new project":        {null, held("project", "a"), true},
+		"imported unchanged": {held("project", "a"), held("project", "a"), false},
+		"imported renamed":   {held("project", "a"), held("project", "b"), true},
+		"imported retiered":  {held("user", "a"), held("org", "a"), true},
+		"org renamed":        {held("org", "a"), held("org", "b"), false},
+		"imported destroyed": {held("user", "a"), null, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			req := resource.ModifyPlanRequest{
+				State: tfsdk.State{Schema: sr.Schema, Raw: tc.state},
+				Plan:  tfsdk.Plan{Schema: sr.Schema, Raw: tc.plan},
+			}
+			resp := resource.ModifyPlanResponse{Plan: req.Plan}
+			(&connectionResource{}).ModifyPlan(ctx, req, &resp)
+			if resp.Diagnostics.HasError() != tc.refused {
+				t.Fatalf("refused = %v, want %v: %v", resp.Diagnostics.HasError(), tc.refused, resp.Diagnostics)
+			}
+		})
+	}
+}
+
+func TestConnectionCreateKeepsTheIDWhenTheReadFails(t *testing.T) {
+	ctx := context.Background()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if req.Method == http.MethodPost {
+			writeData(w, map[string]any{"physicalId": "conn-9"})
+			return
+		}
+		w.WriteHeader(http.StatusForbidden)
+		_ = json.NewEncoder(w).Encode(map[string]any{"code": "FORBIDDEN", "message": "no"})
+	}))
+	t.Cleanup(srv.Close)
+	r := &connectionResource{client: client.New(srv.URL, "org-1", "tok", srv.Client())}
+	var sr resource.SchemaResponse
+	r.Schema(ctx, resource.SchemaRequest{}, &sr)
+	null := tftypes.NewValue(sr.Schema.Type().TerraformType(ctx), nil)
+	planned := tfsdk.State{Schema: sr.Schema, Raw: null}
+	if diags := planned.Set(ctx, &connectionModel{ID: types.StringUnknown(), ScopeTier: types.StringValue("org"), EndpointRevision: types.Int64Unknown()}); diags.HasError() {
+		t.Fatalf("plan: %v", diags)
+	}
+	resp := resource.CreateResponse{State: tfsdk.State{Schema: sr.Schema, Raw: null}}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sr.Schema, Raw: planned.Raw}}, &resp)
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("the failed read was not reported")
+	}
+	var got connectionModel
+	if diags := resp.State.Get(ctx, &got); diags.HasError() {
+		t.Fatalf("state: %v", diags)
+	}
+	if got.ID.ValueString() != "conn-9" || !got.EndpointRevision.IsNull() {
+		t.Fatalf("state = %v / %v", got.ID, got.EndpointRevision)
+	}
+}

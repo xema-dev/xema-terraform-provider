@@ -223,6 +223,7 @@ func (r *credentialBindingResource) Create(ctx context.Context, req resource.Cre
 		return
 	}
 	warnRefusal(&resp.Diagnostics, handle.Refusal)
+	saveCreated(ctx, req.Plan, &resp.State, handle.PhysicalID, &resp.Diagnostics)
 	r.finish(ctx, &plan, handle.PhysicalID, &resp.Diagnostics, func(m *credentialBindingModel) diag.Diagnostics {
 		return resp.State.Set(ctx, m)
 	})
