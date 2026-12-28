@@ -112,13 +112,16 @@ func TestConnectionModifyPlan(t *testing.T) {
 	var sr resource.SchemaResponse
 	(&connectionResource{}).Schema(ctx, resource.SchemaRequest{}, &sr)
 	null := tftypes.NewValue(sr.Schema.Type().TerraformType(ctx), nil)
-	held := func(tier, name string) tftypes.Value {
+	planned := func(tier, name types.String) tftypes.Value {
 		state := tfsdk.State{Schema: sr.Schema, Raw: null}
-		m := &connectionModel{ID: types.StringValue("conn-1"), ScopeTier: types.StringValue(tier), Name: types.StringValue(name)}
+		m := &connectionModel{ID: types.StringValue("conn-1"), ScopeTier: tier, Name: name}
 		if diags := state.Set(ctx, m); diags.HasError() {
 			t.Fatalf("state: %v", diags)
 		}
 		return state.Raw
+	}
+	held := func(tier, name string) tftypes.Value {
+		return planned(types.StringValue(tier), types.StringValue(name))
 	}
 	for name, tc := range map[string]struct {
 		state, plan tftypes.Value
@@ -132,6 +135,11 @@ func TestConnectionModifyPlan(t *testing.T) {
 		"imported retiered":  {held("user", "a"), held("org", "a"), true},
 		"org renamed":        {held("org", "a"), held("org", "b"), false},
 		"imported destroyed": {held("user", "a"), null, false},
+		// Unknown until apply: a new tier is judged then; an imported name may replace.
+		"new, tier unknown":              {null, planned(types.StringUnknown(), types.StringValue("a")), false},
+		"imported, name unknown":         {held("project", "a"), planned(types.StringValue("project"), types.StringUnknown()), true},
+		"imported, tier unknown":         {held("user", "a"), planned(types.StringUnknown(), types.StringValue("a")), true},
+		"org renamed to an unknown name": {held("org", "a"), planned(types.StringValue("org"), types.StringUnknown()), false},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req := resource.ModifyPlanRequest{

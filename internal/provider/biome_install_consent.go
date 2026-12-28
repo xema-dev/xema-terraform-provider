@@ -46,6 +46,13 @@ const (
 	// consentReasonRowStillHeld: the row's consent is still pending, and may be
 	// one that waits for a declaration.
 	consentReasonRowStillHeld = "row-still-held"
+
+	// consentReasonHeldNeedsPerson: the request gives something only a person
+	// may approve.
+	consentReasonHeldNeedsPerson = "held-needs-person"
+	// consentReasonReleaseNotAccepted: the registry refused a release the
+	// request names.
+	consentReasonReleaseNotAccepted = "release-not-accepted"
 )
 
 // The `stage` of a consent refusal (422 or 502): whether the install had run.
@@ -96,6 +103,12 @@ func consentReasonHint(reason string, accept bool) string {
 			return " `accept_permissions` is already true. If the consent " + undeclared
 		}
 		return " If the consent is pending, set `accept_permissions = true` to approve it. If it " + undeclared
+	case reason == consentReasonHeldNeedsPerson:
+		return " Why: the request gives something only a person may approve; an organization administrator " +
+			"approves it in the console."
+	case reason == consentReasonReleaseNotAccepted:
+		return " Why: the registry refused a release the request names, so it cannot be approved; publish an " +
+			"accepted release and apply again."
 	case consentMovedReasons[reason]:
 		return " The consent moved or was settled while it was decided; apply again to plan the install afresh, " +
 			"and review the grant set it shows."
