@@ -33,6 +33,8 @@ type projectServer struct {
 	deletes int
 	lists   int
 	next    int
+	// failReads makes every read of one project answer 403.
+	failReads bool
 }
 
 func fakeProjectControlPlane(t *testing.T) *projectServer {
@@ -90,6 +92,11 @@ func fakeProjectControlPlane(t *testing.T) *projectServer {
 			}
 			switch r.Method {
 			case http.MethodGet:
+				if fake.failReads {
+					w.WriteHeader(http.StatusForbidden)
+					_ = json.NewEncoder(w).Encode(map[string]any{"code": "FORBIDDEN", "message": "no"})
+					return
+				}
 				writeData(w, view(id))
 			case http.MethodPut:
 				fake.puts = append(fake.puts, body.Spec)
@@ -206,6 +213,24 @@ func TestProjectCreateAdoptsTheProjectThatHoldsTheKey(t *testing.T) {
 	got := projectState(t, resp.State)
 	if got.ID.ValueString() != "p-7" || got.Name.ValueString() != "ClinicPulse" || got.ManagedKey.ValueString() != "forge:clinicpulse" {
 		t.Fatalf("state = %+v", got)
+	}
+}
+
+func TestProjectCreateAdoptedKeepsTheIDWhenTheReadFails(t *testing.T) {
+	fake := fakeProjectControlPlane(t)
+	fake.held["p-7"] = map[string]any{"managedKey": "forge:clinicpulse", "spec": map[string]any{"name": "old", "description": "old"}}
+	fake.failReads = true
+	r, resp := createProject(t, fake, "ClinicPulse", "forge:clinicpulse", "Clinic demo")
+	if !resp.Diagnostics.HasError() {
+		t.Fatal("the failed read was not reported")
+	}
+	got := projectState(t, resp.State)
+	if got.ID.ValueString() != "p-7" || !got.Adopted.ValueBool() {
+		t.Fatalf("state = %v / adopted %v", got.ID, got.Adopted)
+	}
+	// The next apply destroys the tainted resource, which leaves the project.
+	if deleted := deleteProject(t, r, resp.State); deleted.Diagnostics.HasError() || fake.deletes != 0 {
+		t.Fatalf("an adopted project is never deleted: deletes=%d %v", fake.deletes, deleted.Diagnostics)
 	}
 }
 

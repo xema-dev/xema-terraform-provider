@@ -299,6 +299,8 @@ func TestBiomeInstallConsentRefusedHintsPerReason(t *testing.T) {
 		{reason: "not-authenticated", accept: nil, want: "XEMA_TOKEN"},
 		{reason: "not-decided-yet", accept: nil, want: "not decided yet"},
 		{reason: "row-still-held", accept: accepted, want: "waits for the release that declares what it names"},
+		{reason: "held-needs-person", accept: nil, want: "the request gives something only a person may approve; an organization administrator approves it in the console"},
+		{reason: "release-not-accepted", accept: nil, want: "the registry refused a release the request names, so it cannot be approved; publish an accepted release and apply again"},
 		{reason: "authority-unrepresentable", accept: accepted, want: ""},
 		{reason: "store-ceiling-refused", accept: accepted, want: ""},
 	} {

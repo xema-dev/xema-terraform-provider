@@ -2,6 +2,8 @@
 
 ## v1.3.1
 
+- `xema_biome_install`: a refused consent with the reason `held-needs-person` or `release-not-accepted` says what to do.
+
 - `xema_connection`: a plan that would create a `user` or `project` connection is refused, and so is a change that would replace an imported one, before it is deleted.
 
 - A create whose following read fails keeps the new object in the state (Terraform marks it tainted) instead of leaving it untracked, where the next apply made a second one. The next apply then deletes and recreates that object; `terraform untaint` avoids it. Directory bindings, guardrails, biome installs and spaces are not saved early, since their create can answer with an existing object and applying again converges.
