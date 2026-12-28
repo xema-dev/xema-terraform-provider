@@ -39,6 +39,13 @@ const (
 	consentReasonSuperseded             = "superseded"
 	consentReasonAdmissionMoved         = "admission-moved"
 	consentReasonEligibilityExpired     = "eligibility-expired"
+
+	// consentReasonNotDecidedYet: the consent request waits for the declaration
+	// of what it names. Nobody can approve it and nothing is given.
+	consentReasonNotDecidedYet = "not-decided-yet"
+	// consentReasonRowStillHeld: the row's consent is still pending, and may be
+	// one that waits for a declaration.
+	consentReasonRowStillHeld = "row-still-held"
 )
 
 // The `stage` of a consent refusal (422 or 502): whether the install had run.
@@ -78,6 +85,12 @@ func consentReasonHint(reason string) string {
 			"allowed to read them, then apply again."
 	case reason == consentReasonUnavailable:
 		return " The consent door did not answer; apply again later."
+	case reason == consentReasonNotDecidedYet:
+		return " The consent is not decided yet: it waits for the release that declares what it names, so nobody " +
+			"can approve it and nothing is given. Apply again once that release is installed."
+	case reason == consentReasonRowStillHeld:
+		return " An administrator approves the pending consent; one that waits for a release to declare what it names " +
+			"cannot be approved until that release is installed."
 	case consentMovedReasons[reason]:
 		return " The consent moved or was settled while it was decided; apply again to plan the install afresh, " +
 			"and review the grant set it shows."
