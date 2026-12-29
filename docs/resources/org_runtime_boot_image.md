@@ -6,8 +6,9 @@ The `xema_workspace_image_variant` data source gives a variant's `built_at` by `
 
 ## Who may manage it
 
-The service decides. A machine login (service principal) needs a custom role of its organization that names the exact
-operations it may do.
+The service decides. A machine login (service principal) needs a custom role of its organization that names these
+operations exactly: `workspace:org-runtime-image.list`, `.revisions.list`, `.boot-register` (register and withdraw) and
+`container-image:workspace-image-variant.list`.
 
 ## Example
 

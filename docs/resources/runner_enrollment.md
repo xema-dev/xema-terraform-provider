@@ -6,7 +6,8 @@ the organization's routes; without `org` the platform's.
 ## Who may manage it
 
 The service decides. A machine login (service principal) needs a custom role of its organization that names the exact
-operations it may do (list, enroll and drain runners). The platform routes are for a person only.
+operations: `biome:runner-enrollment.runtimes.enrollments.list`, `.create` and `.drain`. The platform routes are for a
+person only.
 
 ## The one-time code
 

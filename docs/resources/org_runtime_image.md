@@ -5,8 +5,8 @@ release. It needs the provider's `org` and `api_base_url`.
 
 ## Who may manage it
 
-The service decides. A machine login (service principal) needs a custom role of its organization that names the exact
-operations it may do.
+The service decides. A machine login (service principal) needs a custom role of its organization that names these
+operations exactly: `workspace:org-runtime-image.list`, `.revisions.list`, `.history.list`, `.create`, `.retire.create`.
 
 ## Example
 

@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -102,7 +104,7 @@ func placePlan() executionTargetModel {
 		AllowedLocalities:     types.SetValueMust(types.StringType, strList("cloud").Elements()),
 		Labels:                types.MapValueMust(types.StringType, nil),
 		MaxDataClassification: types.StringNull(), IsDefault: types.BoolUnknown(), Draining: types.BoolValue(false),
-		Status: unknown, OwnerSpaceKind: unknown, OperatorKind: unknown, CredentialDelivery: unknown,
+		Status: unknown, OwnerSpaceKind: unknown, OperatorKind: unknown, CredentialDelivery: unknown, OrgID: unknown,
 	}
 }
 
@@ -158,10 +160,13 @@ func TestExecutionTargetCreateStatesWhoOperatesIt(t *testing.T) {
 func TestExecutionTargetCreateTakesBackARetiredPlaceOnly(t *testing.T) {
 	cases := []struct {
 		name, status, operator, runner string
-		wantStatus, wantError          string
+		wantError                      string
 	}{
-		{name: "retired", status: "revoked", operator: "organization_external", wantStatus: "provisioning"},
-		{name: "drained with a runner", status: "draining", operator: "organization_external", runner: "active", wantStatus: "active"},
+		{name: "retired", status: "revoked", operator: "organization_external"},
+		{name: "retired, dead runner", status: "revoked", operator: "organization_external", runner: "revoked"},
+		{name: "revoked, runner", status: "revoked", operator: "organization_external", runner: "active", wantError: "import"},
+		{name: "revoked, rotating", status: "revoked", operator: "organization_external", runner: "rotating", wantError: "import"},
+		{name: "drained", status: "draining", operator: "organization_external", wantError: "draining"},
 		{name: "in service", status: "active", operator: "organization_external", wantError: "import"},
 		{name: "operated otherwise", status: "revoked", operator: "platform_external", wantError: "choose a new slug"},
 	}
@@ -184,10 +189,117 @@ func TestExecutionTargetCreateTakesBackARetiredPlaceOnly(t *testing.T) {
 			if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 1 {
 				t.Fatalf("diagnostics = %v", resp.Diagnostics)
 			}
-			if got := placeState(t, resp.State).Status.ValueString(); got != tc.wantStatus {
-				t.Fatalf("status = %s, want %s", got, tc.wantStatus)
+			if got := placeState(t, resp.State).Status.ValueString(); got != "provisioning" {
+				t.Fatalf("status = %s", got)
 			}
 		})
+	}
+}
+
+func TestExecutionTargetReadKeepsWhatIsNotRetired(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		rows          map[string]map[string]any
+		org, runner   string
+		removed, fail bool
+	}{
+		"retired":             {rows: map[string]map[string]any{"build": placeRow("revoked")}, org: "org-1", removed: true},
+		"revoked by a person": {rows: map[string]map[string]any{"build": placeRow("revoked")}, org: "org-1", runner: "active"},
+		"not listed":          {rows: map[string]map[string]any{}, org: "org-1", fail: true},
+		"another org":         {rows: map[string]map[string]any{}, org: "org-2", fail: true},
+	} {
+		r, _ := newPlaces(t, &placesServer{rows: tc.rows, runner: tc.runner}, tc.org)
+		state := placePlan()
+		state.ID, state.Status, state.OwnerSpaceKind = types.StringValue("t-1"), types.StringValue("active"), types.StringValue("org")
+		state.OrgID = types.StringValue("org-1")
+		before := stateFrom(t, schemaOf(t, r), state)
+		resp := resource.ReadResponse{State: before}
+		r.Read(ctx, resource.ReadRequest{State: before}, &resp)
+		if resp.Diagnostics.HasError() != tc.fail || resp.State.Raw.IsNull() != tc.removed {
+			t.Fatalf("%s: removed = %v, diagnostics = %v", name, resp.State.Raw.IsNull(), resp.Diagnostics)
+		}
+	}
+}
+
+func TestExecutionTargetIsDefaultAndClearedSettingsAreSent(t *testing.T) {
+	ctx := context.Background()
+	s := &placesServer{rows: map[string]map[string]any{}}
+	r, srv := newPlaces(t, s, "org-1")
+	plan := placePlan()
+	plan.IsDefault = types.BoolValue(true)
+	plan.MaxDataClassification = types.StringValue("internal")
+	plan.Labels = types.MapValueMust(types.StringType, map[string]attr.Value{"pool": types.StringValue("a")})
+	created := createPlace(t, r, plan)
+	if created.Diagnostics.HasError() || srv.called(http.MethodPost)[0].Body["isDefault"] != true {
+		t.Fatalf("create: %v", created.Diagnostics)
+	}
+	sch := schemaOf(t, r)
+	next := placeState(t, created.State)
+	next.MaxDataClassification = types.StringNull()
+	next.Labels = types.MapValueMust(types.StringType, nil)
+	updated := resource.UpdateResponse{State: created.State}
+	r.Update(ctx, resource.UpdateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, next).Raw}, State: created.State}, &updated)
+	if updated.Diagnostics.HasError() {
+		t.Fatalf("update: %v", updated.Diagnostics)
+	}
+	body := srv.called(http.MethodPatch)[0].Body
+	cleared, sent := body["maxDataClassification"]
+	labels, _ := body["labels"].(map[string]any)
+	if !sent || cleared != nil || labels == nil || len(labels) != 0 || len(body) != 2 {
+		t.Fatalf("body = %v", body)
+	}
+}
+
+func TestExecutionTargetKeepsAPlaceWhoseDrainFailedAtCreate(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPost {
+			writeData(w, placeRow("provisioning"))
+			return
+		}
+		writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "no")
+	}))
+	defer srv.Close()
+	r := &executionTargetResource{client: client.New(srv.URL, "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	plan := placePlan()
+	plan.Draining = types.BoolValue(true)
+	resp := createPlace(t, r, plan)
+	if !resp.Diagnostics.HasError() || resp.State.Raw.IsNull() || placeState(t, resp.State).Draining.ValueBool() {
+		t.Fatalf("diagnostics = %v", resp.Diagnostics)
+	}
+}
+
+func TestExecutionTargetListIsPagedAndTheOwnPlaceWins(t *testing.T) {
+	ctx := context.Background()
+	platform, own := placeRow("active"), placeRow("active")
+	platform["ownerSpaceKind"], platform["id"] = "system", "t-platform"
+	var queries []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		queries = append(queries, req.URL.RawQuery)
+		row, next := platform, "c-2"
+		if req.URL.Query().Get("cursor") == "c-2" {
+			row, next = own, ""
+		}
+		writeJSON(w, map[string]any{"data": []any{row}, "pagination": map[string]any{"hasMore": next != "", "nextCursor": next}})
+	}))
+	defer srv.Close()
+	d := &executionTargetDataSource{client: client.New(srv.URL, "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	var sr datasource.SchemaResponse
+	d.Schema(ctx, datasource.SchemaRequest{}, &sr)
+	obj := sr.Schema.Type().TerraformType(ctx).(tftypes.Object)
+	values := map[string]tftypes.Value{}
+	for name, typ := range obj.AttributeTypes {
+		values[name] = tftypes.NewValue(typ, nil)
+	}
+	values["slug"] = tftypes.NewValue(tftypes.String, "build")
+	resp := datasource.ReadResponse{State: tfsdk.State{Schema: sr.Schema, Raw: tftypes.NewValue(obj, nil)}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: sr.Schema, Raw: tftypes.NewValue(obj, values)}}, &resp)
+	var got executionTargetModel
+	resp.State.Get(ctx, &got)
+	if resp.Diagnostics.HasError() || got.ID.ValueString() != "t-1" {
+		t.Fatalf("id = %s, diagnostics = %v", got.ID, resp.Diagnostics)
+	}
+	if len(queries) != 2 || queries[0] != "limit=100" || queries[1] != "cursor=c-2&limit=100" {
+		t.Fatalf("queries = %v", queries)
 	}
 }
 

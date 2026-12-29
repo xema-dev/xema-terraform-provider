@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/datasource/schema"
@@ -59,6 +60,7 @@ func (d *executionTargetDataSource) Schema(_ context.Context, _ datasource.Schem
 			"draining":            schema.BoolAttribute{Computed: true, Description: "Whether it takes no new work."},
 			"status":              computed("The status the service reports."),
 			"owner_space_kind":    computed("`org` or `system`."),
+			"org_id":              computed("The organization the provider speaks for."),
 			"operator_kind":       computed("Who operates the place."),
 			"credential_delivery": computed("How a runner of the place receives its credential."),
 		},
@@ -96,9 +98,11 @@ func (d *executionTargetDataSource) Read(ctx context.Context, req datasource.Rea
 		}
 	}
 	if found == nil {
-		resp.Diagnostics.AddError("No such place", "Neither the organization nor the platform has a place "+slug+".")
+		resp.Diagnostics.AddError("No such place", fmt.Sprintf("The organization %s is listed no place %s. A machine "+
+			"login is listed its organization's own places only.", d.client.Org(), slug))
 		return
 	}
 	cfg.apply(found)
+	cfg.OrgID = types.StringValue(d.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &cfg)...)
 }

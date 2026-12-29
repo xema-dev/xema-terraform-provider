@@ -5,8 +5,8 @@ The boot image one of the organization's processes runs, through biome-host-api.
 
 ## Who may manage it
 
-The service decides. A machine login (service principal) needs a custom role of its organization that names the exact
-operations it may do.
+The service decides. A machine login (service principal) needs a custom role of its organization that names these
+operations exactly: `biome:platform.lifecycle.processes.read` and `biome:process.org-image.select` (select and remove).
 
 ## Example
 

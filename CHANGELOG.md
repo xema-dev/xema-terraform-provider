@@ -2,6 +2,8 @@
 
 ## v1.4.0
 
+- Behaviour change: `endpoint` and `api_base_url` (and their environment variables) must be https; a plain http URL is refused, since the bearer token would travel unencrypted. A loopback host may still use http.
+- `xema_execution_target`: a create takes back an existing slug only when that place is retired and has no working runner; a place the service does not list is an error, and so is a provider speaking for another organization (new computed `org_id`).
 - New resource and data source `xema_execution_target`: a place to run of an organization, through the gateway (needs `api_base_url`). Destroy retires the place and is refused, with the list, while anything uses it. Needs a biome-host-api that serves the retire route.
 - New resource `xema_runner_enrollment`: a runner of a place, for an organization or (a person only) for the platform. The one-time pairing code never reaches Terraform; destroy drains the runner and waits for its revocation.
 - New resources `xema_org_runtime_image`, `xema_org_runtime_boot_image` and `xema_process_org_image`, and the data source `xema_workspace_image_variant`: an organization's own worker images, the images its processes boot, and which one a process runs.
