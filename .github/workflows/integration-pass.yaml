@@ -211,8 +211,6 @@ jobs:
         # No GITHUB_TOKEN or GH_TOKEN here: pass-remote run exits 2 if either is set.
         env:
           TOOLS: ${{ github.workspace }}/tools
-          # XEMA-8331: the repo's test flavor ({active, flavors}), read by its tooling/ci/lq-flavors.mjs; unset means full. The pass only, never the precheck job.
-          LQ_FLAVORS: ${{ vars.LQ_FLAVORS }}
         run: node "$TOOLS/tooling/agents/bin/land-queue" pass-remote run xema-terraform-provider
 
   precheck:
