@@ -260,7 +260,7 @@ func TestRunnerEnrollmentRefusesBadListValuesAtPlan(t *testing.T) {
 	for name, tc := range map[string]struct{ good, bad string }{
 		"allowed_environment_ids": {good: "development", bad: "environment:development"},
 		"allowed_localities":      {good: "cloud", bad: "clod"},
-		"allowed_kinds":           {good: "mcp_external", bad: "locl"},
+		"allowed_kinds":           {good: "mcp-external", bad: "locl"},
 		"work_kinds":              {good: "processes", bad: "job"},
 	} {
 		attribute, ok := attributes[name].(schema.SetAttribute)

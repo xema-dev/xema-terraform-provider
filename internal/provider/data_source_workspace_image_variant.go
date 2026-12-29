@@ -45,12 +45,12 @@ func (d *workspaceImageVariantDataSource) Schema(_ context.Context, _ datasource
 	}
 	resp.Schema = schema.Schema{
 		Description: "A workspace image variant of the organization by slug, from container-registry-api. It needs " +
-			"the provider's `org` and `api_base_url`.",
+			"the provider's `org` and `api_base_url`. The read does not admit a machine login yet.",
 		Attributes: map[string]schema.Attribute{
 			"slug":             schema.StringAttribute{Required: true, Description: "The variant's name."},
 			"id":               computed("The id of the variant."),
 			"status":           computed("The build status."),
-			"built_at":         computed("When the last successful build was made; empty before one."),
+			"built_at":         computed("When the last successful build was made; null before one."),
 			"boot_image_class": computed("The boot image class of the variant, when it is on a boot image."),
 		},
 	}

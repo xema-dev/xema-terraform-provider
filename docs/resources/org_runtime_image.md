@@ -8,6 +8,8 @@ release. It needs the provider's `org` and `api_base_url`.
 The service decides. A machine login (service principal) needs a custom role of its organization that names these
 operations exactly: `workspace:org-runtime-image.list`, `.revisions.list`, `.history.list`, `.create`, `.retire.create`.
 
+No route of a worker image admits a machine login yet: managing this resource takes a person until the service admits it.
+
 ## Example
 
 ```terraform
@@ -58,6 +60,11 @@ it. Destroy retires the image; declaring the slug again registers it again.
 
 Only a retired, withdrawn or removed selection leaves the state. What the service does not list at all is an error,
 and so is a provider speaking for another organization than `org_id`.
+
+Destroying a worker image that is in use is not refused; later launches that need it are.
+
+If an apply fails because the release did not settle, or its answer was lost, and the release takes effect later, the
+next apply asks you to import the image.
 
 ## Import
 

@@ -62,6 +62,14 @@ func (s *imagesServer) start(t *testing.T) *fakeKindServer {
 			writeData(w, list(s.revisions))
 		case c.Method == http.MethodGet && strings.HasSuffix(c.Path, "/workspace-image-variants"):
 			writeJSON(w, map[string]any{"variants": []any{s.variant}})
+		case c.Method == http.MethodPost && c.Path == imagesRoute+"/boot-revisions":
+			rev := map[string]any{
+				"revisionId": "rev-1", "resourceId": "img-1", "digest": "sha256:a",
+				"boot": map[string]any{"bootImageClass": "common", "withdrawnAt": nil},
+			}
+			identity["purpose"] = "process_boot"
+			s.revisions = []map[string]any{rev}
+			writeData(w, map[string]any{"identity": identity, "revision": rev})
 		case c.Method == http.MethodPost && c.Path == imagesRoute:
 			key := c.Body["idempotencyKey"].(string)
 			rev, ok := s.keys[key]
@@ -313,5 +321,68 @@ func TestImagesAreNeverDroppedForBeingAbsent(t *testing.T) {
 		if !strings.Contains(first.Summary()+first.Detail(), want) || !strings.Contains(first.Detail(), org) {
 			t.Fatalf("%s: %s: %s", org, first.Summary(), first.Detail())
 		}
+	}
+}
+
+func TestBootImageCreateReadAndImport(t *testing.T) {
+	ctx := context.Background()
+	s := &imagesServer{variant: map[string]any{
+		"slug": "tools", "builtAt": "2026-02-01T00:00:00Z", "registryRef": "registry.test/tools@sha256:a",
+	}}
+	srv := s.start(t)
+	r := &orgRuntimeBootImageResource{client: client.New(srv.URL, "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	sch := schemaOf(t, r)
+	unknown := types.StringUnknown()
+	plan := orgRuntimeBootImageModel{
+		ID: unknown, VariantSlug: types.StringValue("tools"), BuiltAt: types.StringValue("2026-02-01T00:00:00Z"),
+		ResourceID: unknown, RevisionID: unknown, Digest: unknown, BootImageClass: unknown, OrgID: unknown,
+	}
+	created := resource.CreateResponse{State: emptyState(t, r)}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, plan).Raw}}, &created)
+	read := resource.ReadResponse{State: created.State}
+	r.Read(ctx, resource.ReadRequest{State: created.State}, &read)
+	if created.Diagnostics.HasError() || read.Diagnostics.HasError() || !read.State.Raw.Equal(created.State.Raw) {
+		t.Fatalf("create then read: %v %v", created.Diagnostics, read.Diagnostics)
+	}
+
+	imported := resource.ImportStateResponse{State: emptyState(t, r)}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: "img-1/rev-1"}, &imported)
+	after := resource.ReadResponse{State: imported.State}
+	r.Read(ctx, resource.ReadRequest{State: imported.State}, &after)
+	var got orgRuntimeBootImageModel
+	after.State.Get(ctx, &got)
+	if after.Diagnostics.HasError() || !got.BuiltAt.IsNull() || got.VariantSlug.ValueString() != "tools" {
+		t.Fatalf("imported = %+v %v", got, after.Diagnostics)
+	}
+	for builtAt, wantError := range map[string]bool{"2026-02-01T00:00:00Z": false, "2026-03-01T00:00:00Z": true} {
+		declared := got
+		declared.BuiltAt = types.StringValue(builtAt)
+		updated := resource.UpdateResponse{State: after.State}
+		r.Update(ctx, resource.UpdateRequest{
+			Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, declared).Raw}, State: after.State,
+		}, &updated)
+		if updated.Diagnostics.HasError() != wantError || updated.State.Raw.Equal(after.State.Raw) != wantError {
+			t.Fatalf("%s: %v", builtAt, updated.Diagnostics)
+		}
+	}
+}
+
+func TestOrgRuntimeImageImport(t *testing.T) {
+	ctx := context.Background()
+	s := &imagesServer{revisions: []map[string]any{{
+		"revisionId": "rev-1", "resourceId": "img-1", "repository": "registry.test/tools", "digest": "sha256:a",
+		"acknowledgedRelinquishedControls": []any{"tool-executed-facts"},
+	}}}
+	s.release("rev-1", false)
+	srv := s.start(t)
+	r := &orgRuntimeImageResource{client: client.New(srv.URL, "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	imported := resource.ImportStateResponse{State: emptyState(t, r)}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: "img-1"}, &imported)
+	read := resource.ReadResponse{State: imported.State}
+	r.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+	var got orgRuntimeImageModel
+	read.State.Get(ctx, &got)
+	if read.Diagnostics.HasError() || got.Slug.ValueString() != "tools" || got.Digest.ValueString() != "sha256:a" {
+		t.Fatalf("imported = %+v %v", got, read.Diagnostics)
 	}
 }

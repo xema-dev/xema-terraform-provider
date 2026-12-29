@@ -116,8 +116,8 @@ func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaReq
 			"Destroying the resource retires the place, which the service refuses while anything uses it: nothing " +
 			"changes then and the place stays in state. Nothing is drained for you; set `draining = true`, apply, " +
 			"and destroy once the place is empty. A retired place keeps its slug: declaring the slug again takes it " +
-			"back only when no runner of it is working. A drained or revoked place is never put back in service by " +
-			"a create: import it. Declare `is_default = true` on at most one place of the organization.",
+			"back only when no runner of it is working. A draining place, and a revoked one with working " +
+			"runners, is not put back in service by a create: import it. Declare `is_default = true` on at most one place of the organization.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -141,7 +141,7 @@ func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaReq
 				Required:    true,
 				ElementType: types.StringType,
 				Description: "The localities it admits; at least one of " + strings.Join(runnerLocalities, ", ") + ".",
-				Validators:  []validator.Set{setMinOneValidator{}},
+				Validators:  []validator.Set{setMinOneValidator{}, elementsOneOf(runnerLocalities)},
 			},
 			"labels": schema.MapAttribute{
 				Optional:    true,
@@ -170,7 +170,7 @@ func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaReq
 			},
 			"status": schema.StringAttribute{
 				Computed:    true,
-				Description: "`provisioning`, `active`, `draining` or `failed`, as the service reports it.",
+				Description: "`provisioning`, `active`, `draining`, `failed` or `revoked`, as the service reports it.",
 			},
 			"org_id": orgIDAttribute(),
 			"owner_space_kind": schema.StringAttribute{
@@ -401,13 +401,15 @@ func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTa
 		}
 	}
 	if place.Status != placeStatusRevoked || working {
-		state := place.Status
 		if working {
-			state += ", with working runners"
+			resp.Diagnostics.AddError("The place "+slug+" was revoked",
+				fmt.Sprintf("Somebody revoked it while its runners stand, and Terraform does not undo that. A person "+
+					"must reopen it; then import it: terraform import <address> %s", slug))
+			return
 		}
 		resp.Diagnostics.AddError("The place "+slug+" already exists",
 			fmt.Sprintf("Its state is %s. Somebody may have shut it on purpose, and Terraform does not undo that by "+
-				"itself. To manage it, import it: terraform import <address> %s", state, slug))
+				"itself. To manage it, import it: terraform import <address> %s", place.Status, slug))
 		return
 	}
 	if place.OperatorKind != orgPlaceOperatorKind || place.CredentialDelivery != orgPlaceCredentialDelivery {
@@ -468,7 +470,7 @@ func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadReq
 		}
 		resp.Diagnostics.AddWarning("The place "+slug+" was revoked",
 			"Somebody revoked it while its runners stand. It takes no work and stays so: Terraform does not put it "+
-				"back in service.")
+				"back in service, a person must reopen it.")
 	}
 	state.apply(place)
 	state.OrgID = types.StringValue(r.client.Org())
@@ -493,7 +495,8 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 	if !plan.Draining.Equal(state.Draining) {
 		if state.Status.ValueString() == placeStatusRevoked {
 			resp.Diagnostics.AddError("The place "+slug+" was revoked",
-				"`draining` cannot be changed on a revoked place: Terraform does not put it back in service.")
+				"A revoked place takes no work already: set `draining = false`. A person must reopen the place "+
+					"before Terraform can drain it.")
 			return
 		}
 		status := placeStatusDraining

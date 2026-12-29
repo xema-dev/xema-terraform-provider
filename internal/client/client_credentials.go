@@ -45,6 +45,7 @@ func NewClientCredentialsSource(cfg ClientCredentialsConfig, httpClient *http.Cl
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: tokenRequestTimeout}
 	}
+	httpClient = refusingDowngrade(httpClient)
 	oc := clientcredentials.Config{
 		ClientID:     cfg.ClientID,
 		ClientSecret: cfg.ClientSecret,

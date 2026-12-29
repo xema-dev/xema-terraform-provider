@@ -31,6 +31,12 @@ func sameOrg(c *client.Client, stateOrg types.String, diags *diag.Diagnostics) b
 	if !known(stateOrg) || stateOrg.ValueString() == c.Org() {
 		return true
 	}
+	if !c.OrgKnown() {
+		diags.AddError("The provider's organization is not known yet",
+			fmt.Sprintf("State holds the resource for the organization %s, and the provider's `org` comes from a value "+
+				"that is not known until apply. Set `org` to a known value.", stateOrg.ValueString()))
+		return false
+	}
 	diags.AddError("The resource belongs to another organization",
 		fmt.Sprintf("State holds it for the organization %s and the provider speaks for %s. Check `org` (or "+
 			"XEMA_ORG).", stateOrg.ValueString(), c.Org()))
