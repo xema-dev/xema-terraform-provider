@@ -13,3 +13,8 @@ import (
 func writeData(w http.ResponseWriter, payload any) {
 	_ = json.NewEncoder(w).Encode(map[string]any{"data": payload})
 }
+
+// writeJSON writes payload as is, for an answer that is not the plain data envelope.
+func writeJSON(w http.ResponseWriter, payload any) {
+	_ = json.NewEncoder(w).Encode(payload)
+}

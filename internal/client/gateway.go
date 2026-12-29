@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -61,6 +62,63 @@ func (c *Client) doService(ctx context.Context, method, service, path string, bo
 		apiErr.Service = service
 	}
 	return err
+}
+
+// getServicePage reads one page of a cursor-paginated gateway list
+// ({"data": [...], "pagination": {...}}) into items and returns the cursor of
+// the next page, empty when this was the last. withOrg is false for an
+// installation-scoped route.
+func (c *Client) getServicePage(ctx context.Context, service, path string, items any, withOrg bool) (string, error) {
+	u, err := c.serviceURL(service, path)
+	if err != nil {
+		return "", err
+	}
+	_, raw, err := c.send(ctx, http.MethodGet, u, nil, nil, withOrg)
+	if err != nil {
+		var apiErr *APIError
+		if errors.As(err, &apiErr) {
+			apiErr.Service = service
+		}
+		return "", err
+	}
+	if err := decodeData(raw, items); err != nil {
+		return "", err
+	}
+	var page struct {
+		Pagination struct {
+			HasMore    bool   `json:"hasMore"`
+			NextCursor string `json:"nextCursor"`
+		} `json:"pagination"`
+	}
+	if err := json.Unmarshal(raw, &page); err != nil {
+		return "", fmt.Errorf("decode response pagination: %w", err)
+	}
+	if !page.Pagination.HasMore {
+		return "", nil
+	}
+	return page.Pagination.NextCursor, nil
+}
+
+// listServicePages reads every page of a gateway list.
+func listServicePages[T any](ctx context.Context, c *Client, service, path string, withOrg bool) ([]T, error) {
+	var all []T
+	cursor := ""
+	for {
+		query := neturl.Values{"limit": {"100"}}
+		if cursor != "" {
+			query.Set("cursor", cursor)
+		}
+		var page []T
+		next, err := c.getServicePage(ctx, service, path+"?"+query.Encode(), &page, withOrg)
+		if err != nil {
+			return nil, err
+		}
+		all = append(all, page...)
+		if next == "" {
+			return all, nil
+		}
+		cursor = next
+	}
 }
 
 // ServiceConsent is the consent right lent to a service principal.

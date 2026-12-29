@@ -183,7 +183,8 @@ func TestOrgScopedConsumersFailInOperatorMode(t *testing.T) {
 		r.Metadata(ctx, resource.MetadataRequest{ProviderTypeName: "xema"}, &meta)
 		resp := &resource.ConfigureResponse{}
 		r.(resource.ResourceWithConfigure).Configure(ctx, resource.ConfigureRequest{ProviderData: cfgResp.ResourceData}, resp)
-		requireScopeDiagnostic(t, "resource "+meta.TypeName, resp.Diagnostics, meta.TypeName != "xema_org" && meta.TypeName != "xema_installation_binding")
+		requireScopeDiagnostic(t, "resource "+meta.TypeName, resp.Diagnostics, meta.TypeName != "xema_org" && meta.TypeName != "xema_installation_binding" &&
+			meta.TypeName != "xema_execution_target")
 	}
 	for _, f := range xp.DataSources(ctx) {
 		d := f()
@@ -191,7 +192,8 @@ func TestOrgScopedConsumersFailInOperatorMode(t *testing.T) {
 		d.Metadata(ctx, datasource.MetadataRequest{ProviderTypeName: "xema"}, &meta)
 		resp := &datasource.ConfigureResponse{}
 		d.(datasource.DataSourceWithConfigure).Configure(ctx, datasource.ConfigureRequest{ProviderData: cfgResp.DataSourceData}, resp)
-		requireScopeDiagnostic(t, "data source "+meta.TypeName, resp.Diagnostics, true)
+		// A place to run configures in either mode and says itself that platform places are not offered.
+		requireScopeDiagnostic(t, "data source "+meta.TypeName, resp.Diagnostics, meta.TypeName != "xema_execution_target")
 	}
 }
 

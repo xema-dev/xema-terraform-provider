@@ -1,5 +1,9 @@
 # Changelog
 
+## v1.4.0
+
+- New resource and data source `xema_execution_target`: a place to run of an organization, through the gateway (needs `api_base_url`). Destroy retires the place and is refused, with the list, while anything uses it. Needs a biome-host-api that serves the retire route.
+
 ## v1.3.2
 
 - `xema_biome_install`: a refused consent with the reason `launch-needs-person`, `run-root-approver-not-a-member` or `run-root-stopped` says what to do; the advice for `held-needs-person` and `release-not-accepted` is corrected.
