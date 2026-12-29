@@ -42,7 +42,7 @@ func AssertionSourceFromEnv(getenv func(string) string, audience string, httpCli
 	requestURL, requestToken := getenv(EnvGitHubRequestURL), getenv(EnvGitHubRequestToken)
 	switch {
 	case requestURL != "" && requestToken != "":
-		if err := requireHTTPS(EnvGitHubRequestURL, requestURL); err != nil {
+		if err := RequireHTTPS(EnvGitHubRequestURL, requestURL); err != nil {
 			return nil, err
 		}
 		return &githubAssertion{requestURL: requestURL, requestToken: requestToken, audience: audience, http: httpClient}, nil

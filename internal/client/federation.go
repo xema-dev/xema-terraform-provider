@@ -71,7 +71,7 @@ func NewFederatedSource(cfg FederationConfig, httpClient *http.Client) (oauth2.T
 	if cfg.APIBaseURL == "" {
 		return nil, ErrAPIBaseURLMissing
 	}
-	if err := requireHTTPS("api_base_url", cfg.APIBaseURL); err != nil {
+	if err := RequireHTTPS("api_base_url", cfg.APIBaseURL); err != nil {
 		return nil, err
 	}
 	if httpClient == nil {

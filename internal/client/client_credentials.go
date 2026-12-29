@@ -39,7 +39,7 @@ type ClientCredentialsConfig struct {
 // ContextTokenSource: each mint runs under the request's context, so
 // Terraform's cancellation stops it.
 func NewClientCredentialsSource(cfg ClientCredentialsConfig, httpClient *http.Client) (oauth2.TokenSource, error) {
-	if err := requireHTTPS("token_endpoint", cfg.TokenEndpoint); err != nil {
+	if err := RequireHTTPS("token_endpoint", cfg.TokenEndpoint); err != nil {
 		return nil, err
 	}
 	if httpClient == nil {

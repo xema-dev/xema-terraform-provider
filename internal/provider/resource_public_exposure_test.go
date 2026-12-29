@@ -130,7 +130,7 @@ func TestPublicExposureImportOnlyInstallation(t *testing.T) {
 }
 
 func TestPublicExposureIsOrgScoped(t *testing.T) {
-	cfgResp := configureProvider(t, "http://unused.invalid", noOrg)
+	cfgResp := configureProvider(t, "https://unused.invalid", noOrg)
 	if cfgResp.Diagnostics.HasError() {
 		t.Fatalf("operator mode must configure without org: %v", cfgResp.Diagnostics)
 	}

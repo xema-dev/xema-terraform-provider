@@ -36,7 +36,7 @@ var ErrLoginRefresh = errors.New("the login could not be refreshed")
 // error wrapping ErrLoginRefresh, never a silent retry with the old token. The
 // token endpoint must be https (a loopback host excepted).
 func NewRefreshLoginSource(cfg RefreshLoginConfig, httpClient *http.Client) (oauth2.TokenSource, error) {
-	if err := requireHTTPS("refresh_token_endpoint", cfg.TokenEndpoint); err != nil {
+	if err := RequireHTTPS("refresh_token_endpoint", cfg.TokenEndpoint); err != nil {
 		return nil, err
 	}
 	if httpClient == nil {
