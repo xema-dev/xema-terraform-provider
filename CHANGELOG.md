@@ -3,7 +3,8 @@
 ## v1.4.0
 
 - `endpoint` and `api_base_url` (and their environment variables) that are plain http outside loopback now warn that the token travels unencrypted. The next major version refuses them. The federated mode refuses such an `api_base_url` as before.
-- A redirect from https to plain http is refused, for API calls and token exchanges.
+- A redirect from https to plain http is refused. A token request (client credentials, refresh login, federation, GitHub OIDC) follows a redirect only to the same host over https. A refused redirect is shown without its query.
+- `xema_org_runtime_boot_image`: when `built_at` is not the imported image's build, the error names the variant's current `built_at`, and `create_before_destroy` for a move to another build.
 - `xema_execution_target`: a create takes back an existing slug only when that place is retired and has no working runner; a place the service does not list is an error, and so is a provider speaking for another organization (new computed `org_id`).
 - `xema_runner_enrollment`: list values are checked at plan, a taken name says an earlier create may hold it, and recording the unconfirmed settings of an imported runner warns.
 - New resource and data source `xema_execution_target`: a place to run of an organization, through the gateway (needs `api_base_url`). Destroy retires the place and is refused, with the list, while anything uses it. Needs a biome-host-api that serves the retire route.

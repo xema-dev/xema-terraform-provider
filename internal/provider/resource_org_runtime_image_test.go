@@ -364,6 +364,9 @@ func TestBootImageCreateReadAndImport(t *testing.T) {
 		if updated.Diagnostics.HasError() != wantError || updated.State.Raw.Equal(after.State.Raw) != wantError {
 			t.Fatalf("%s: %v", builtAt, updated.Diagnostics)
 		}
+		if wantError && !strings.Contains(updated.Diagnostics.Errors()[0].Detail(), `built_at = "2026-02-01T00:00:00Z"`) {
+			t.Fatalf("the current built_at is not named: %v", updated.Diagnostics)
+		}
 	}
 }
 
@@ -384,5 +387,15 @@ func TestOrgRuntimeImageImport(t *testing.T) {
 	read.State.Get(ctx, &got)
 	if read.Diagnostics.HasError() || got.Slug.ValueString() != "tools" || got.Digest.ValueString() != "sha256:a" {
 		t.Fatalf("imported = %+v %v", got, read.Diagnostics)
+	}
+}
+
+func TestUnrecordedBuildAdvice(t *testing.T) {
+	for registryRef, replace := range map[string]bool{"r@sha256:a": false, "r@sha256:b": true} {
+		got := unrecordedBuildAdvice("2026-02-01T00:00:00Z", registryRef, "sha256:a")
+		if !strings.Contains(got, "2026-02-01T00:00:00Z") || strings.Contains(got, "-replace") != replace ||
+			strings.Contains(got, "create_before_destroy") != replace {
+			t.Errorf("%s: %s", registryRef, got)
+		}
 	}
 }

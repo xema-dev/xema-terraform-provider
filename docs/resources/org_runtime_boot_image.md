@@ -70,5 +70,7 @@ terraform import xema_org_runtime_boot_image.tools <resource id>/<revision id>
 ```
 
 The service does not state `built_at`. After an import the first apply records the declared value only when the
-variant's build at that time has the imported digest; otherwise it fails and records nothing, and
-`terraform apply -replace=<address>` moves to the current build.
+variant's build at that time has the imported digest; otherwise it fails, records nothing and names the variant's current
+`built_at`. Set that value: when the current build is the imported image, the next apply records it. To move to another
+build, also set `create_before_destroy = true` in the resource's `lifecycle` before `terraform apply -replace=<address>`.
+Destroy before create withdraws the imported revision, and the create may then be refused.

@@ -200,35 +200,52 @@ func (r *orgRuntimeBootImageResource) Update(ctx context.Context, req resource.U
 		return
 	}
 	if state.BuiltAt.IsNull() {
-		same, err := r.buildIsImage(ctx, plan, state.Digest.ValueString())
+		builtAt, registryRef, err := r.currentBuild(ctx, plan.VariantSlug.ValueString())
 		if err != nil {
 			addGatewayError(&resp.Diagnostics, err, "Failed to read the variant "+plan.VariantSlug.ValueString())
 			return
 		}
-		if !same {
+		digest := state.Digest.ValueString()
+		if builtAt == "" || !sameInstant(builtAt, plan.BuiltAt.ValueString()) || !strings.HasSuffix(registryRef, "@"+digest) {
 			resp.Diagnostics.AddError("`built_at` is not the imported image's build",
-				fmt.Sprintf("The variant %s has no build at %s with the digest %s, so it is not recorded. To move to "+
-					"the current build, replace the resource: terraform apply -replace=<address>",
-					plan.VariantSlug.ValueString(), plan.BuiltAt.ValueString(), state.Digest.ValueString()))
+				fmt.Sprintf("The variant %s has no build at %s with the digest %s, so it is not recorded. %s",
+					plan.VariantSlug.ValueString(), plan.BuiltAt.ValueString(), digest,
+					unrecordedBuildAdvice(builtAt, registryRef, digest)))
 			return
 		}
 	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-// buildIsImage reports whether the variant's build at the declared `built_at`
-// is the image with digest.
-func (r *orgRuntimeBootImageResource) buildIsImage(ctx context.Context, m orgRuntimeBootImageModel, digest string) (bool, error) {
+// currentBuild returns when the variant was last built and the image that build
+// pushed; both are empty when it has no build.
+func (r *orgRuntimeBootImageResource) currentBuild(ctx context.Context, slug string) (builtAt, registryRef string, err error) {
 	variants, err := r.client.ListWorkspaceImageVariants(ctx)
 	if err != nil {
-		return false, err
+		return "", "", err
 	}
 	for _, v := range variants {
-		if v.Slug == m.VariantSlug.ValueString() && v.BuiltAt != nil && v.RegistryRef != nil {
-			return sameInstant(*v.BuiltAt, m.BuiltAt.ValueString()) && strings.HasSuffix(*v.RegistryRef, "@"+digest), nil
+		if v.Slug == slug && v.BuiltAt != nil && v.RegistryRef != nil {
+			return *v.BuiltAt, *v.RegistryRef, nil
 		}
 	}
-	return false, nil
+	return "", "", nil
+}
+
+// unrecordedBuildAdvice says what to do when the declared `built_at` is not the
+// imported image's build. It never advises a bare replacement: destroy before
+// create withdraws the imported revision, and the create may then be refused.
+func unrecordedBuildAdvice(builtAt, registryRef, digest string) string {
+	switch {
+	case builtAt == "":
+		return "The variant has no current build: build it first."
+	case strings.HasSuffix(registryRef, "@"+digest):
+		return fmt.Sprintf("Set built_at = %q, the variant's current build: it is the imported image.", builtAt)
+	default:
+		return fmt.Sprintf("The variant's current build is not the imported image. To move to it, set "+
+			"built_at = %q, set create_before_destroy = true in the resource's lifecycle, and run "+
+			"terraform apply -replace=<address>.", builtAt)
+	}
 }
 
 // sharedWithNewerBuild reports whether the variant was built again since this
@@ -239,17 +256,12 @@ func (r *orgRuntimeBootImageResource) sharedWithNewerBuild(ctx context.Context, 
 	if state.BuiltAt.IsNull() {
 		return false, nil
 	}
-	variants, err := r.client.ListWorkspaceImageVariants(ctx)
-	if err != nil {
+	builtAt, registryRef, err := r.currentBuild(ctx, state.VariantSlug.ValueString())
+	if err != nil || builtAt == "" {
 		return false, err
 	}
-	for _, v := range variants {
-		if v.Slug == state.VariantSlug.ValueString() && v.BuiltAt != nil && v.RegistryRef != nil {
-			return !sameInstant(*v.BuiltAt, state.BuiltAt.ValueString()) &&
-				strings.HasSuffix(*v.RegistryRef, "@"+state.Digest.ValueString()), nil
-		}
-	}
-	return false, nil
+	return !sameInstant(builtAt, state.BuiltAt.ValueString()) &&
+		strings.HasSuffix(registryRef, "@"+state.Digest.ValueString()), nil
 }
 
 func (r *orgRuntimeBootImageResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {

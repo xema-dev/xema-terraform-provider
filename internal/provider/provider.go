@@ -9,6 +9,7 @@ package provider
 
 import (
 	"context"
+	"net/url"
 	"os"
 
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
@@ -178,10 +179,15 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 			"Set the `endpoint` provider attribute or the XEMA_ENDPOINT environment variable.")
 	}
 	apiBaseURL := resolve(cfg.APIBaseURL, envAPIBaseURL)
+	mode, modeErr := selectAuthMode(auth)
 	// Both carry the bearer token. A plain http one still works in this major
-	// version; a redirect from https to it is refused by the client.
+	// version, except the api_base_url a federated login sends its CI token to;
+	// a redirect from https to plain http is refused by the client.
 	for _, u := range []struct{ name, value string }{{"endpoint", endpoint}, {"api_base_url", apiBaseURL}} {
-		if u.value == "" {
+		if u.name == "api_base_url" && mode == authModeFederated {
+			continue
+		}
+		if parsed, err := url.Parse(u.value); err != nil || parsed.Scheme != "http" || parsed.Host == "" {
 			continue
 		}
 		if err := client.RequireHTTPS(u.name, u.value); err != nil {
@@ -189,9 +195,8 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 				err.Error()+". This version still accepts it; the next major version refuses it.")
 		}
 	}
-	mode, err := selectAuthMode(auth)
-	if err != nil {
-		resp.Diagnostics.AddError("Invalid provider credentials", err.Error())
+	if modeErr != nil {
+		resp.Diagnostics.AddError("Invalid provider credentials", modeErr.Error())
 	}
 	if resp.Diagnostics.HasError() {
 		return

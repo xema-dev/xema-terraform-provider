@@ -378,6 +378,12 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
+// reopenHow says how a person puts a revoked place back in service.
+func reopenHow(slug string) string {
+	return "someone who may manage it sends PATCH /execution-targets/" + slug +
+		` to biome-host-api with {"status":"` + placeStatusProvisioning + `"}`
+}
+
 // takeBack answers a create of a slug that is taken. Only a retired place with
 // no working runner is put back in service, the plain destroy and create again.
 // Any other may have been shut, or be in use, on purpose: it is left alone.
@@ -404,7 +410,7 @@ func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTa
 		if working {
 			resp.Diagnostics.AddError("The place "+slug+" was revoked",
 				fmt.Sprintf("Somebody revoked it while its runners stand, and Terraform does not undo that. A person "+
-					"must reopen it; then import it: terraform import <address> %s", slug))
+					"must reopen it (%s); then import it: terraform import <address> %s", reopenHow(slug), slug))
 			return
 		}
 		resp.Diagnostics.AddError("The place "+slug+" already exists",
@@ -470,7 +476,7 @@ func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadReq
 		}
 		resp.Diagnostics.AddWarning("The place "+slug+" was revoked",
 			"Somebody revoked it while its runners stand. It takes no work and stays so: Terraform does not put it "+
-				"back in service, a person must reopen it.")
+				"back in service, a person must reopen it: "+reopenHow(slug)+".")
 	}
 	state.apply(place)
 	state.OrgID = types.StringValue(r.client.Org())
@@ -496,7 +502,7 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		if state.Status.ValueString() == placeStatusRevoked {
 			resp.Diagnostics.AddError("The place "+slug+" was revoked",
 				"A revoked place takes no work already: set `draining = false`. A person must reopen the place "+
-					"before Terraform can drain it.")
+					"before Terraform can drain it: "+reopenHow(slug)+".")
 			return
 		}
 		status := placeStatusDraining
