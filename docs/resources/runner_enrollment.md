@@ -9,6 +9,8 @@ The service decides. A machine login (service principal) needs a custom role of 
 operations: `biome:runner-enrollment.runtimes.enrollments.list`, `.create` and `.drain`. The platform routes are for a
 person only.
 
+A machine login also needs a biome-host-api that admits machine logins on enroll and drain; an older one refuses it.
+
 ## The one-time code
 
 The code that pairs the machine never enters Terraform state, plan output or logs. After the create the runner waits in
@@ -19,11 +21,19 @@ nothing in the plan: a person asks for a new one. "Confirm the machine is gone" 
 
 Destroy drains the runner: it takes no new work and is revoked. The provider waits up to 5 minutes for `revoked`,
 because the name is free only then. If that does not come, the destroy fails and the runner stays in state; when the
-machine no longer exists, a person confirms that on the runner and you destroy again.
+machine no longer exists, a person ends it on the runner ("confirm the machine is gone" for an organization, "revoke"
+for the platform) and you destroy again.
 
 Only a runner the service lists as `revoked` leaves the state. A runner missing from the list of its place, on a refresh
 or a destroy, is an error and stays in state: check the provider's `org`, and if the runner is really gone run
 `terraform state rm <address>`.
+
+## Replacement
+
+A replacement drains, and so revokes, the live runner first, and enrolls after. Values that can be checked are refused
+at plan; the service can still refuse the new runner (for example an environment the organization does not have), and
+the old one is then already gone. `create_before_destroy` cannot work with the same name, which is free only once the
+old runner is revoked. A token already on the machine stays valid for up to 300 seconds after the runner ends.
 
 ## Example
 
@@ -49,7 +59,7 @@ resource "xema_runner_enrollment" "build_1" {
 - `allowed_environment_ids` (Set of String) The environments it may work for, as slugs; at least one.
 - `max_trust_tier` (String) `untrusted`, `verified`, `trusted` or `system`.
 - `allowed_localities` (Set of String) Exactly one of `cloud`, `customer-private`, `gpu`.
-- `allowed_kinds` (Set of String) Exactly one of `local`, `cloud`, `customer-edge`, `gpu`, `sandbox`.
+- `allowed_kinds` (Set of String) Exactly one of `local`, `cloud`, `customer-edge`, `gpu`, `sandbox`, `ci`, `mcp_external`.
 
 ### Optional
 

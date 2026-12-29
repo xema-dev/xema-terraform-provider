@@ -89,7 +89,7 @@ func (c *Client) getServicePage(ctx context.Context, service, path string, items
 	}
 	var page struct {
 		Pagination *struct {
-			HasMore    bool   `json:"hasMore"`
+			HasMore    *bool  `json:"hasMore"`
 			NextCursor string `json:"nextCursor"`
 		} `json:"pagination"`
 	}
@@ -99,7 +99,10 @@ func (c *Client) getServicePage(ctx context.Context, service, path string, items
 	if page.Pagination == nil {
 		return "", fmt.Errorf("decode response: %s answered a list without `pagination`", service)
 	}
-	if !page.Pagination.HasMore {
+	if page.Pagination.HasMore == nil {
+		return "", fmt.Errorf("decode response: %s answered a `pagination` without `hasMore`", service)
+	}
+	if !*page.Pagination.HasMore {
 		return "", nil
 	}
 	if page.Pagination.NextCursor == "" {

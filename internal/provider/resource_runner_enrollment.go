@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -40,6 +42,48 @@ const (
 )
 
 var inFlightPolicies = []string{inFlightCancel, "allow_current"}
+
+var (
+	runnerKinds     = []string{"local", "cloud", "customer-edge", "gpu", "sandbox", "ci", "mcp_external"}
+	runnerWorkKinds = []string{workKindJobs, "processes"}
+	environmentSlug = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+)
+
+// setElementsValidator refuses, at plan time, an element `accepts` does not
+// take: a replacement revokes the runner before a refused create is seen.
+type setElementsValidator struct {
+	what    string
+	accepts func(string) bool
+}
+
+func (v setElementsValidator) Description(context.Context) string {
+	return "every element must be " + v.what
+}
+
+func (v setElementsValidator) MarkdownDescription(ctx context.Context) string {
+	return v.Description(ctx)
+}
+
+func (v setElementsValidator) ValidateSet(_ context.Context, req validator.SetRequest, resp *validator.SetResponse) {
+	if req.ConfigValue.IsNull() || req.ConfigValue.IsUnknown() {
+		return
+	}
+	for _, element := range req.ConfigValue.Elements() {
+		s, ok := element.(types.String)
+		if !ok || s.IsUnknown() || v.accepts(s.ValueString()) {
+			continue
+		}
+		resp.Diagnostics.AddAttributeError(req.Path, "Invalid value",
+			fmt.Sprintf("Every element must be %s; got %q.", v.what, s.ValueString()))
+	}
+}
+
+func elementsOneOf(allowed []string) setElementsValidator {
+	return setElementsValidator{
+		what:    "one of " + strings.Join(allowed, ", "),
+		accepts: func(s string) bool { return slices.Contains(allowed, s) },
+	}
+}
 
 // A destroy waits for the runner to be revoked: its name is free only then.
 const (
@@ -140,10 +184,12 @@ func (r *runnerEnrollmentResource) Schema(_ context.Context, _ resource.SchemaRe
 				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
 			},
 			"allowed_environment_ids": schema.SetAttribute{
-				Required:      true,
-				ElementType:   types.StringType,
-				Description:   "The environments it may work for, as slugs; at least one.",
-				Validators:    []validator.Set{setMinOneValidator{}},
+				Required:    true,
+				ElementType: types.StringType,
+				Description: "The environments it may work for, as slugs; at least one.",
+				Validators: []validator.Set{setMinOneValidator{}, setElementsValidator{
+					what: "an environment slug", accepts: environmentSlug.MatchString,
+				}},
 				PlanModifiers: []planmodifier.Set{replaceStatedSet()},
 			},
 			"max_trust_tier": schema.StringAttribute{
@@ -156,14 +202,14 @@ func (r *runnerEnrollmentResource) Schema(_ context.Context, _ resource.SchemaRe
 				Required:      true,
 				ElementType:   types.StringType,
 				Description:   "Where it is: exactly one of " + strings.Join(runnerLocalities, ", ") + ".",
-				Validators:    []validator.Set{setSizeOneValidator{}},
+				Validators:    []validator.Set{setSizeOneValidator{}, elementsOneOf(runnerLocalities)},
 				PlanModifiers: []planmodifier.Set{replaceStatedSet()},
 			},
 			"allowed_kinds": schema.SetAttribute{
 				Required:      true,
 				ElementType:   types.StringType,
-				Description:   "The kind of runner: exactly one of local, cloud, customer-edge, gpu, sandbox.",
-				Validators:    []validator.Set{setSizeOneValidator{}},
+				Description:   "The kind of runner: exactly one of " + strings.Join(runnerKinds, ", ") + ".",
+				Validators:    []validator.Set{setSizeOneValidator{}, elementsOneOf(runnerKinds)},
 				PlanModifiers: []planmodifier.Set{replaceStatedSet()},
 			},
 			"work_kinds": schema.SetAttribute{
@@ -173,7 +219,7 @@ func (r *runnerEnrollmentResource) Schema(_ context.Context, _ resource.SchemaRe
 				Default: setdefault.StaticValue(types.SetValueMust(types.StringType,
 					[]attr.Value{types.StringValue(workKindJobs)})),
 				Description:   "What it runs: `jobs` (default) and `processes`.",
-				Validators:    []validator.Set{setMinOneValidator{}},
+				Validators:    []validator.Set{setMinOneValidator{}, elementsOneOf(runnerWorkKinds)},
 				PlanModifiers: []planmodifier.Set{setplanmodifier.RequiresReplace()},
 			},
 			"in_flight_policy": schema.StringAttribute{
@@ -293,6 +339,13 @@ func (r *runnerEnrollmentResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 	created, err := r.client.CreateRunnerEnrollment(ctx, plan.ExecutionTargetID.ValueString(), body)
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == client.CodeRunnerNameInUse {
+		resp.Diagnostics.AddError("The runner name "+body.Name+" is taken",
+			"A runner that is not revoked holds it. An earlier create whose answer was lost may have enrolled it: "+
+				"import that runner, or drain it, and apply again. The API refused the request: "+apiErr.Error())
+		return
+	}
 	if err != nil {
 		addGatewayError(&resp.Diagnostics, err, "Failed to enroll the runner "+body.Name)
 		return
@@ -330,8 +383,9 @@ func (r *runnerEnrollmentResource) Read(ctx context.Context, req resource.ReadRe
 // Update is planned only when a setting the list does not state is first
 // declared after an import: it records the declared value and changes nothing.
 func (r *runnerEnrollmentResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan runnerEnrollmentModel
+	var plan, state runnerEnrollmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -346,6 +400,13 @@ func (r *runnerEnrollmentResource) Update(ctx context.Context, req resource.Upda
 	}
 	plan.apply(found)
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+	if state.AllowedEnvironmentIDs.IsNull() || state.MaxTrustTier.IsNull() ||
+		state.AllowedLocalities.IsNull() || state.AllowedKinds.IsNull() {
+		resp.Diagnostics.AddWarning("The recorded settings of the runner are not confirmed",
+			"The service does not state the environments, trust tier, localities and kinds of the runner "+
+				plan.Name.ValueString()+", so the declared values are recorded without being compared. The runner may "+
+				"hold wider ones; replace it to make them certain.")
+	}
 }
 
 // Delete drains the runner and waits for its revocation, since its name is free
@@ -399,10 +460,14 @@ func (r *runnerEnrollmentResource) awaitRevoked(ctx context.Context, targetID, i
 			return
 		}
 		if time.Now().After(deadline) {
+			// The two scopes end a runner whose machine is gone by different acts.
+			act := "confirms that with \"confirm the machine is gone\""
+			if !r.client.HasOrg() {
+				act = "revokes it with \"revoke\""
+			}
 			diags.AddError("The runner "+name+" is draining but not yet revoked",
 				fmt.Sprintf("Its state is %s after %s. It stays in state, and its name stays taken. If the machine "+
-					"no longer exists, a person confirms that with \"confirm the machine is gone\" on the runner; "+
-					"then destroy again.", found.ObservedState, wait))
+					"no longer exists, a person %s on the runner; then destroy again.", found.ObservedState, wait, act))
 			return
 		}
 		select {

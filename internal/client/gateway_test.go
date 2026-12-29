@@ -59,6 +59,7 @@ func TestListRefusesAPartialAnswer(t *testing.T) {
 	for name, pages := range map[string][]map[string]any{
 		"missing pagination":    {placesPage("t-1", nil)},
 		"more without a cursor": {placesPage("t-1", map[string]any{"hasMore": true})},
+		"no hasMore":            {placesPage("t-1", map[string]any{"nextCursor": "c1"})},
 		"repeated cursor":       {placesPage("t-1", more), placesPage("t-2", more)},
 	} {
 		places, queries, err := pagedPlaces(t, pages...)
