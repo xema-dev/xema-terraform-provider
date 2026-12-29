@@ -45,6 +45,10 @@ const (
 	spaceKindOrg    = "org"
 	spaceKindSystem = "system"
 
+	// The states of a runner in which it works.
+	runnerStateActive   = "active"
+	runnerStateRotating = "rotating"
+
 	placeStatusProvisioning = "provisioning"
 	placeStatusActive       = "active"
 	placeStatusDraining     = "draining"
@@ -89,6 +93,7 @@ type executionTargetModel struct {
 	OwnerSpaceKind        types.String `tfsdk:"owner_space_kind"`
 	OperatorKind          types.String `tfsdk:"operator_kind"`
 	CredentialDelivery    types.String `tfsdk:"credential_delivery"`
+	OrgID                 types.String `tfsdk:"org_id"`
 }
 
 func (r *executionTargetResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
@@ -107,11 +112,12 @@ func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaReq
 	resp.Schema = schema.Schema{
 		Description: "A place to run (execution target) of the provider's organization, through biome-host-api. It " +
 			"needs the provider's `api_base_url` and `org`; platform places are not offered by the server yet. The " +
-			"service decides who may manage it; a machine login needs a custom role naming the operations. " +
+			"service decides who may manage it; a machine login needs a custom role naming the exact operations. " +
 			"Destroying the resource retires the place, which the service refuses while anything uses it: nothing " +
 			"changes then and the place stays in state. Nothing is drained for you; set `draining = true`, apply, " +
-			"and destroy once the place is empty. A retired place keeps its slug, and declaring the slug again " +
-			"takes it back. Declare `is_default = true` on at most one place of the organization.",
+			"and destroy once the place is empty. A retired place keeps its slug: declaring the slug again takes it " +
+			"back only when no runner of it is working. A drained or revoked place is never put back in service by " +
+			"a create: import it. Declare `is_default = true` on at most one place of the organization.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -166,6 +172,7 @@ func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaReq
 				Computed:    true,
 				Description: "`provisioning`, `active`, `draining` or `failed`, as the service reports it.",
 			},
+			"org_id": orgIDAttribute(),
 			"owner_space_kind": schema.StringAttribute{
 				Computed:      true,
 				Description:   "The owner tier of the place, `org`.",
@@ -300,20 +307,30 @@ func findPlace(ctx context.Context, c *client.Client, slug, ownerKind string) (*
 	return nil, nil
 }
 
-// resumedStatus is the status a place that stops draining or is taken back
-// returns to: active once a runner is enrolled and working, else provisioning,
-// from which the first claim makes it active.
-func (r *executionTargetResource) resumedStatus(ctx context.Context, targetID string) (string, error) {
-	enrollments, err := r.client.ListRunnerEnrollments(ctx, targetID)
+// hasWorkingRunner reports whether a runner of the place is active, or
+// rotating its credential.
+func (r *executionTargetResource) hasWorkingRunner(ctx context.Context, targetID string) (bool, error) {
+	runners, err := r.client.ListRunnerEnrollments(ctx, targetID)
 	if err != nil {
-		return "", err
+		return false, err
 	}
-	for _, e := range enrollments {
-		if e.ObservedState == placeStatusActive {
-			return placeStatusActive, nil
+	for _, e := range runners {
+		if e.ObservedState == runnerStateActive || e.ObservedState == runnerStateRotating {
+			return true, nil
 		}
 	}
-	return placeStatusProvisioning, nil
+	return false, nil
+}
+
+// resumedStatus is the status a place that stops draining returns to: active
+// once a runner is working, else provisioning, from which the first claim makes
+// it active.
+func (r *executionTargetResource) resumedStatus(ctx context.Context, targetID string) (string, error) {
+	working, err := r.hasWorkingRunner(ctx, targetID)
+	if err != nil || !working {
+		return placeStatusProvisioning, err
+	}
+	return placeStatusActive, nil
 }
 
 func (r *executionTargetResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
@@ -349,6 +366,7 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 		if err != nil {
 			// The place exists: keep it in state.
 			plan.apply(place)
+			plan.OrgID = types.StringValue(r.client.Org())
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 			addGatewayError(&resp.Diagnostics, err, "Created the place "+slug+" but failed to drain it")
 			return
@@ -356,27 +374,40 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 		place = drained
 	}
 	plan.apply(place)
+	plan.OrgID = types.StringValue(r.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
-// takeBack answers a create of a slug that is taken: a drained or retired place
-// of the organization is put back in service with the planned values; a place
-// in service is left alone.
+// takeBack answers a create of a slug that is taken. Only a retired place with
+// no working runner is put back in service, the plain destroy and create again.
+// Any other may have been shut, or be in use, on purpose: it is left alone.
 func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTargetModel, refused *client.APIError, resp *resource.CreateResponse) {
 	slug := plan.Slug.ValueString()
+	summary := "Failed to create the place " + slug
 	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
 	if err != nil {
-		addGatewayError(&resp.Diagnostics, err, "Failed to read the place "+slug)
+		addGatewayError(&resp.Diagnostics, err, summary)
 		return
 	}
 	if place == nil {
-		addGatewayError(&resp.Diagnostics, refused, "Failed to create the place "+slug)
+		addGatewayError(&resp.Diagnostics, refused, summary)
 		return
 	}
-	if place.Status != placeStatusDraining && place.Status != placeStatusRevoked {
+	working := false
+	if place.Status == placeStatusRevoked {
+		if working, err = r.hasWorkingRunner(ctx, place.ID); err != nil {
+			addGatewayError(&resp.Diagnostics, err, summary)
+			return
+		}
+	}
+	if place.Status != placeStatusRevoked || working {
+		state := place.Status
+		if working {
+			state += ", with working runners"
+		}
 		resp.Diagnostics.AddError("The place "+slug+" already exists",
-			fmt.Sprintf("It is in service (status %s). To manage it, import it: terraform import <address> %s",
-				place.Status, slug))
+			fmt.Sprintf("Its state is %s. Somebody may have shut it on purpose, and Terraform does not undo that by "+
+				"itself. To manage it, import it: terraform import <address> %s", state, slug))
 		return
 	}
 	if place.OperatorKind != orgPlaceOperatorKind || place.CredentialDelivery != orgPlaceCredentialDelivery {
@@ -390,42 +421,57 @@ func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTa
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	status := placeStatusDraining
-	if !plan.Draining.ValueBool() {
-		if status, err = r.resumedStatus(ctx, place.ID); err != nil {
-			addGatewayError(&resp.Diagnostics, err, "Failed to read the runners of the place "+slug)
-			return
-		}
+	body["status"] = placeStatusProvisioning
+	if plan.Draining.ValueBool() {
+		body["status"] = placeStatusDraining
 	}
-	body["status"] = status
 	taken, err := r.client.UpdateExecutionTarget(ctx, slug, body)
 	if err != nil {
 		addGatewayError(&resp.Diagnostics, err, "Failed to take back the place "+slug)
 		return
 	}
-	resp.Diagnostics.AddWarning("Took back an existing place",
-		fmt.Sprintf("The place %s already existed (status %s) and is in use by this resource again, with the "+
-			"declared values.", slug, place.Status))
+	resp.Diagnostics.AddWarning("Took back a retired place",
+		fmt.Sprintf("The place %s had been retired and is in use by this resource again, with the declared values.", slug))
 	plan.apply(taken)
+	plan.OrgID = types.StringValue(r.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
 	var state executionTargetModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) ||
+		!sameOrg(r.client, state.OrgID, &resp.Diagnostics) {
 		return
 	}
-	place, err := findPlace(ctx, r.client, state.Slug.ValueString(), spaceKindOrg)
+	slug := state.Slug.ValueString()
+	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
 	if err != nil {
-		addGatewayError(&resp.Diagnostics, err, "Failed to read the place "+state.Slug.ValueString())
+		addGatewayError(&resp.Diagnostics, err, "Failed to read the place "+slug)
 		return
 	}
-	if place == nil || place.Status == placeStatusRevoked {
-		resp.State.RemoveResource(ctx)
+	if place == nil {
+		addAbsent(r.client, &resp.Diagnostics, "the place "+slug)
 		return
+	}
+	if place.Status == placeStatusRevoked {
+		// A retire leaves no working runner: with one, a person revoked the
+		// place, and dropping it would let the next apply undo that.
+		working, err := r.hasWorkingRunner(ctx, place.ID)
+		if err != nil {
+			addGatewayError(&resp.Diagnostics, err, "Failed to read the runners of the place "+slug)
+			return
+		}
+		if !working {
+			resp.State.RemoveResource(ctx)
+			return
+		}
+		resp.Diagnostics.AddWarning("The place "+slug+" was revoked",
+			"Somebody revoked it while its runners stand. It takes no work and stays so: Terraform does not put it "+
+				"back in service.")
 	}
 	state.apply(place)
+	state.OrgID = types.StringValue(r.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
 }
 
@@ -435,7 +481,8 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 	var plan, state executionTargetModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) ||
+		!sameOrg(r.client, state.OrgID, &resp.Diagnostics) {
 		return
 	}
 	slug := plan.Slug.ValueString()
@@ -444,6 +491,11 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 	if !plan.Draining.Equal(state.Draining) {
+		if state.Status.ValueString() == placeStatusRevoked {
+			resp.Diagnostics.AddError("The place "+slug+" was revoked",
+				"`draining` cannot be changed on a revoked place: Terraform does not put it back in service.")
+			return
+		}
 		status := placeStatusDraining
 		if !plan.Draining.ValueBool() {
 			var err error
@@ -466,10 +518,11 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 	if place == nil {
-		resp.Diagnostics.AddError("Failed to update the place "+slug, "The service no longer lists it.")
+		addAbsent(r.client, &resp.Diagnostics, "the place "+slug)
 		return
 	}
 	plan.apply(place)
+	plan.OrgID = types.StringValue(r.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
@@ -479,7 +532,8 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 func (r *executionTargetResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
 	var state executionTargetModel
 	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
-	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) ||
+		!sameOrg(r.client, state.OrgID, &resp.Diagnostics) {
 		return
 	}
 	slug := state.Slug.ValueString()
@@ -492,11 +546,11 @@ func (r *executionTargetResource) Delete(ctx context.Context, req resource.Delet
 		resp.Diagnostics.AddError("Cannot retire the place "+slug+": it is in use", inUseDetail(apiErr))
 		return
 	}
-	// A 404 is the place being gone only when the list agrees; otherwise the
-	// service does not have the route.
+	// A 404 is a retired place only when the list says so; otherwise the service
+	// does not have the route, or this is not the place's organization.
 	if apiErr != nil && apiErr.Status == http.StatusNotFound {
 		if place, readErr := findPlace(ctx, r.client, slug, spaceKindOrg); readErr == nil &&
-			(place == nil || place.Status == placeStatusRevoked) {
+			place != nil && place.Status == placeStatusRevoked {
 			return
 		}
 	}

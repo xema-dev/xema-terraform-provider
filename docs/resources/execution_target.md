@@ -7,8 +7,10 @@ place by `slug`: the organization's own, else the platform's.
 ## Who may manage it
 
 The service decides. A person needs what the console asks of them. A machine login (service principal) needs a custom
-role of its organization that names the exact operations it may do (list, create, change and retire places), and may
-manage only places the organization itself owns.
+role of its organization that names these operations exactly, and may manage only places the organization itself owns:
+
+- `biome:runtime.execution-targets.list`, `.create`, `.update`, `.retire`
+- `biome:runner-enrollment.runtimes.enrollments.list` (ending a drain, and taking a retired place back)
 
 ## Destroy
 
@@ -16,8 +18,20 @@ Destroy retires the place in one call. While anything uses it (a runner, a bindi
 process) the service refuses, lists what uses it and changes nothing: the place keeps working and stays in state. The
 provider drains nothing on its own. To let a place empty, set `draining = true`, apply, and destroy later.
 
-A retired place keeps its slug. Declaring the slug again takes the place back, with a warning, and applies the declared
-values. A place that is in service is never adopted: import it.
+## Taking a place back, and places shut by a person
+
+A retired place keeps its slug. Declaring the slug again takes the place back, with a warning, only when it is retired
+and has no working runner (`active` or `rotating`): the plain destroy and create again. In every other case (revoked
+with working runners, draining, in service) the create fails and says the state: somebody may have shut it on purpose.
+To manage such a place, import it; the import and the next apply are the explicit act. After an import, a draining place
+shows `draining = true -> false` unless the configuration declares `draining = true`.
+
+A place a person revoked while its runners stand stays in state with `status = "revoked"` and a warning, and Terraform
+does not put it back in service. A revoked place with no working runner cannot be told from a retired one: it leaves the
+state, and declaring it again takes it back.
+
+A place the service does not list is an error, never taken as gone, and so is a provider speaking for another
+organization than `org_id`.
 
 ## Example
 
@@ -66,7 +80,8 @@ data "xema_execution_target" "managed" {
 ### Read-Only
 
 - `id` (String) The id the service minted.
-- `status` (String) `provisioning`, `active`, `draining` or `failed`.
+- `org_id` (String) The organization it belongs to.
+- `status` (String) `provisioning`, `active`, `draining`, `failed` or `revoked`.
 - `owner_space_kind` (String) `org`.
 - `operator_kind` (String) Who operates the place, as the organization's place states it.
 - `credential_delivery` (String) How a runner of the place receives its credential.

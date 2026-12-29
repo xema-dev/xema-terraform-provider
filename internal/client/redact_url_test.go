@@ -10,7 +10,7 @@ import (
 
 func TestRequireHTTPSInvalidURLDoesNotEchoPassword(t *testing.T) {
 	for _, raw := range []string{"user:s3cr3tpw@", "//user:s3cr3tpw@", "http://%zz:s3cr3tpw@host", "user:s3cr3tpw@host/path", "client:secret"} {
-		err := requireHTTPS("token_endpoint", raw)
+		err := RequireHTTPS("token_endpoint", raw)
 		if err == nil {
 			t.Fatalf("%q must be refused", raw)
 		}

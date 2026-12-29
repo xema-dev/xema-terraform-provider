@@ -332,7 +332,7 @@ func TestInstallationBindingValidators(t *testing.T) {
 func TestInstallationBindingConfiguresInOperatorMode(t *testing.T) {
 	srv := gatewayInstallationServer(t, map[string]map[string]any{}, false)
 	t.Setenv(envAPIBaseURL, srv.URL)
-	cfg := configureProvider(t, "http://control-plane.invalid", noOrg)
+	cfg := configureProvider(t, "https://control-plane.invalid", noOrg)
 	if cfg.Diagnostics.HasError() {
 		t.Fatalf("configure: %v", cfg.Diagnostics)
 	}

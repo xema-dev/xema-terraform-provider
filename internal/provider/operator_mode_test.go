@@ -170,7 +170,7 @@ func requireScopeDiagnostic(t *testing.T, name string, diags diag.Diagnostics, w
 }
 
 func TestOrgScopedConsumersFailInOperatorMode(t *testing.T) {
-	cfgResp := configureProvider(t, "http://unused.invalid", noOrg)
+	cfgResp := configureProvider(t, "https://unused.invalid", noOrg)
 	if cfgResp.Diagnostics.HasError() {
 		t.Fatalf("operator mode must configure without org: %v", cfgResp.Diagnostics)
 	}
@@ -227,7 +227,7 @@ func TestOrgModeIsUnchanged(t *testing.T) {
 }
 
 func TestUnknownOrgAtPlanIsDeferredNotOperatorMode(t *testing.T) {
-	cfgResp := configureProvider(t, "http://unused.invalid", unkOrg)
+	cfgResp := configureProvider(t, "https://unused.invalid", unkOrg)
 	if cfgResp.Diagnostics.HasError() {
 		t.Fatalf("an unknown org must configure for planning: %v", cfgResp.Diagnostics)
 	}

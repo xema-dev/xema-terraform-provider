@@ -83,7 +83,7 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 		Attributes: map[string]schema.Attribute{
 			"endpoint": schema.StringAttribute{
 				Optional:    true,
-				Description: "Base URL of the Xema control-plane-api. May also be set via the XEMA_ENDPOINT environment variable.",
+				Description: "Base URL of the Xema control-plane-api, https (http for a loopback host only). May also be set via the XEMA_ENDPOINT environment variable.",
 			},
 			"org": schema.StringAttribute{
 				Optional: true,
@@ -94,8 +94,8 @@ func (p *xemaProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp 
 			"api_base_url": schema.StringAttribute{
 				Optional: true,
 				Description: "Gateway base URL, the same the `xema` CLI uses: a service is reached at `<api_base_url>/<service-name><path>`. " +
-					"Needed only by `xema_installation_binding` (authorization-api) and `xema_service_consent` (biome-host-api). " +
-					"May also be set via the XEMA_API_BASE_URL environment variable.",
+					"Needed by the resources and data sources that reach their service through the gateway. " +
+					"It must be https (http for a loopback host only). May also be set via the XEMA_API_BASE_URL environment variable.",
 			},
 			"token": schema.StringAttribute{
 				Optional:    true,
@@ -177,6 +177,16 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 			"Missing control-plane endpoint",
 			"Set the `endpoint` provider attribute or the XEMA_ENDPOINT environment variable.")
 	}
+	apiBaseURL := resolve(cfg.APIBaseURL, envAPIBaseURL)
+	// Both carry the bearer token: neither may send it unencrypted.
+	for _, u := range []struct{ name, value string }{{"endpoint", endpoint}, {"api_base_url", apiBaseURL}} {
+		if u.value == "" {
+			continue
+		}
+		if err := client.RequireHTTPS(u.name, u.value); err != nil {
+			resp.Diagnostics.AddAttributeError(pathOf(u.name), "Unencrypted URL", err.Error())
+		}
+	}
 	mode, err := selectAuthMode(auth)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid provider credentials", err.Error())
@@ -194,7 +204,6 @@ func (p *xemaProvider) Configure(ctx context.Context, req provider.ConfigureRequ
 	} else {
 		c = client.New(endpoint, org, auth.token, nil)
 	}
-	apiBaseURL := resolve(cfg.APIBaseURL, envAPIBaseURL)
 	tokens, err := auth.tokenSource(mode, apiBaseURL, os.Getenv)
 	if err != nil {
 		resp.Diagnostics.AddError("Invalid provider credentials", err.Error())

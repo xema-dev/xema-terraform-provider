@@ -61,10 +61,10 @@ func (s *cachedSource) Token() (*oauth2.Token, error) {
 	return s.TokenContext(ctx)
 }
 
-// requireHTTPS refuses a URL that is not https, since the client secret or the
-// CI assertion posted to it would otherwise travel unencrypted. A loopback host
+// RequireHTTPS refuses a URL that is not https, since the bearer token, client
+// secret or CI assertion sent to it would otherwise travel unencrypted. A loopback host
 // is the one exception, so a local test server works.
-func requireHTTPS(name, raw string) error {
+func RequireHTTPS(name, raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil || u.Host == "" {
 		return fmt.Errorf("%s is not a valid URL: %s", name, "<invalid URL>")
