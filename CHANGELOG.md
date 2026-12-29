@@ -4,6 +4,7 @@
 
 - New resource and data source `xema_execution_target`: a place to run of an organization, through the gateway (needs `api_base_url`). Destroy retires the place and is refused, with the list, while anything uses it. Needs a biome-host-api that serves the retire route.
 - New resource `xema_runner_enrollment`: a runner of a place, for an organization or (a person only) for the platform. The one-time pairing code never reaches Terraform; destroy drains the runner and waits for its revocation.
+- New resources `xema_org_runtime_image`, `xema_org_runtime_boot_image` and `xema_process_org_image`, and the data source `xema_workspace_image_variant`: an organization's own worker images, the images its processes boot, and which one a process runs.
 
 ## v1.3.2
 

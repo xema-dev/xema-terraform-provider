@@ -224,6 +224,9 @@ namespace is reserved and refused.
 | `xema_installation_binding`     | (gateway, no kind)      | authorization-api     |
 | `xema_execution_target`         | (gateway, no kind)      | biome-host-api        |
 | `xema_runner_enrollment`        | (gateway, no kind)      | biome-host-api        |
+| `xema_org_runtime_image`        | (gateway, no kind)      | workspace-orchestrator-api |
+| `xema_org_runtime_boot_image`   | (gateway, no kind)      | workspace-orchestrator-api |
+| `xema_process_org_image`        | (gateway, no kind)      | biome-host-api        |
 
 Opaque object/array fields (e.g. `metadata`, `config_json`, `branding`,
 `lockfile`, `integrations`, `resources`, `access_grants`) are typed as

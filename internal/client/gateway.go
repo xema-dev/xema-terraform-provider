@@ -17,8 +17,10 @@ import (
 // ServiceName values of the xema CLI's service registry
 // (repos/xema-base kernel service-registry, service-names.ts).
 const (
-	serviceAuthorizationAPI = "authorization-api"
-	serviceBiomeHostAPI     = "biome-host-api"
+	serviceAuthorizationAPI         = "authorization-api"
+	serviceBiomeHostAPI             = "biome-host-api"
+	serviceWorkspaceOrchestratorAPI = "workspace-orchestrator-api"
+	serviceContainerRegistryAPI     = "container-registry-api"
 )
 
 // ErrAPIBaseURLMissing is returned by a call that goes through the gateway when
