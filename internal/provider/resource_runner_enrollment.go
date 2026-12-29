@@ -121,7 +121,8 @@ func (r *runnerEnrollmentResource) Schema(_ context.Context, _ resource.SchemaRe
 			"the organization's routes; without it the platform's, which only a person may use. It needs " +
 			"`api_base_url`. The one-time code that pairs the machine never enters Terraform: after the create a " +
 			"person fetches it (\"new code\" on the runner). The service has no change of a runner, so every " +
-			"attribute replaces it. Destroying drains the runner and waits for it to be revoked.",
+			"attribute replaces it. Destroying drains the runner and waits for it to be revoked. A runner that the " +
+			"list of its place does not hold is an error and stays in state.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -251,6 +252,21 @@ func findRunner(ctx context.Context, c *client.Client, targetID, id string) (*cl
 	return nil, nil
 }
 
+// addAbsentRunner reports a runner that the list of its place does not hold. It
+// does not mean the runner is gone: the list keeps revoked runners, and is empty
+// for a place outside the scope asked in. note, when stated, opens the detail.
+func (r *runnerEnrollmentResource) addAbsentRunner(diags *diag.Diagnostics, targetID, id, note string) {
+	scope := "the platform (it has no `org`)"
+	if r.client.HasOrg() {
+		scope = "the organization " + r.client.Org()
+	}
+	diags.AddError("The runner "+id+" is not listed on its place",
+		fmt.Sprintf("%sThe service does not list the runner %s on the place %s. The provider asked as %s. Nothing "+
+			"was changed in state. The likely reason is a provider configured for another organization or for "+
+			"none. If the runner is really gone, a person runs `terraform state rm <address>`.",
+			note, id, targetID, scope))
+}
+
 func (r *runnerEnrollmentResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
 	var plan runnerEnrollmentModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -299,7 +315,11 @@ func (r *runnerEnrollmentResource) Read(ctx context.Context, req resource.ReadRe
 		addGatewayError(&resp.Diagnostics, err, "Failed to read the runner "+state.ID.ValueString())
 		return
 	}
-	if found == nil || found.ObservedState == runnerStateRevoked {
+	if found == nil {
+		r.addAbsentRunner(&resp.Diagnostics, state.ExecutionTargetID.ValueString(), state.ID.ValueString(), "")
+		return
+	}
+	if found.ObservedState == runnerStateRevoked {
 		resp.State.RemoveResource(ctx)
 		return
 	}
@@ -321,7 +341,7 @@ func (r *runnerEnrollmentResource) Update(ctx context.Context, req resource.Upda
 		return
 	}
 	if found == nil {
-		resp.Diagnostics.AddError("Failed to read the runner "+plan.ID.ValueString(), "The service no longer lists it.")
+		r.addAbsentRunner(&resp.Diagnostics, plan.ExecutionTargetID.ValueString(), plan.ID.ValueString(), "")
 		return
 	}
 	plan.apply(found)
@@ -339,10 +359,14 @@ func (r *runnerEnrollmentResource) Delete(ctx context.Context, req resource.Dele
 	targetID, id := state.ExecutionTargetID.ValueString(), state.ID.ValueString()
 	if err := r.client.DrainRunnerEnrollment(ctx, targetID, id); err != nil {
 		var apiErr *client.APIError
-		// A 404 is the runner being gone only when the list agrees.
+		// A 404 ends the resource only when the list shows the runner revoked.
 		if errors.As(err, &apiErr) && apiErr.Status == http.StatusNotFound {
-			if found, readErr := findRunner(ctx, r.client, targetID, id); readErr == nil &&
-				(found == nil || found.ObservedState == runnerStateRevoked) {
+			found, readErr := findRunner(ctx, r.client, targetID, id)
+			if readErr == nil && found == nil {
+				r.addAbsentRunner(&resp.Diagnostics, targetID, id, "")
+				return
+			}
+			if readErr == nil && found.ObservedState == runnerStateRevoked {
 				return
 			}
 		}
@@ -367,7 +391,11 @@ func (r *runnerEnrollmentResource) awaitRevoked(ctx context.Context, targetID, i
 			addGatewayError(diags, err, "Failed to read the runner "+name)
 			return
 		}
-		if found == nil || found.ObservedState == runnerStateRevoked {
+		if found == nil {
+			r.addAbsentRunner(diags, targetID, id, "The drain was asked for, but its end cannot be confirmed. ")
+			return
+		}
+		if found.ObservedState == runnerStateRevoked {
 			return
 		}
 		if time.Now().After(deadline) {

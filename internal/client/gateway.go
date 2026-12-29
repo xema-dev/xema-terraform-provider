@@ -68,8 +68,9 @@ func (c *Client) doService(ctx context.Context, method, service, path string, bo
 
 // getServicePage reads one page of a cursor-paginated gateway list
 // ({"data": [...], "pagination": {...}}) into items and returns the cursor of
-// the next page, empty when this was the last. withOrg is false for an
-// installation-scoped route.
+// the next page, empty when this was the last. An answer that does not say
+// whether more follows, or where, is an error: a partial list must not pass for
+// the whole one. withOrg is false for an installation-scoped route.
 func (c *Client) getServicePage(ctx context.Context, service, path string, items any, withOrg bool) (string, error) {
 	u, err := c.serviceURL(service, path)
 	if err != nil {
@@ -87,7 +88,7 @@ func (c *Client) getServicePage(ctx context.Context, service, path string, items
 		return "", err
 	}
 	var page struct {
-		Pagination struct {
+		Pagination *struct {
 			HasMore    bool   `json:"hasMore"`
 			NextCursor string `json:"nextCursor"`
 		} `json:"pagination"`
@@ -95,8 +96,14 @@ func (c *Client) getServicePage(ctx context.Context, service, path string, items
 	if err := json.Unmarshal(raw, &page); err != nil {
 		return "", fmt.Errorf("decode response pagination: %w", err)
 	}
+	if page.Pagination == nil {
+		return "", fmt.Errorf("decode response: %s answered a list without `pagination`", service)
+	}
 	if !page.Pagination.HasMore {
 		return "", nil
+	}
+	if page.Pagination.NextCursor == "" {
+		return "", fmt.Errorf("decode response: %s says a list has more pages but gives no cursor", service)
 	}
 	return page.Pagination.NextCursor, nil
 }
@@ -118,6 +125,9 @@ func listServicePages[T any](ctx context.Context, c *Client, service, path strin
 		all = append(all, page...)
 		if next == "" {
 			return all, nil
+		}
+		if next == cursor {
+			return nil, fmt.Errorf("list from %s: the service repeated the cursor %q", service, cursor)
 		}
 		cursor = next
 	}
