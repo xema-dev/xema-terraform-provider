@@ -223,6 +223,7 @@ namespace is reserved and refused.
 | `xema_service_consent`          | (gateway, no kind)      | biome-host-api        |
 | `xema_installation_binding`     | (gateway, no kind)      | authorization-api     |
 | `xema_execution_target`         | (gateway, no kind)      | biome-host-api        |
+| `xema_runner_enrollment`        | (gateway, no kind)      | biome-host-api        |
 
 Opaque object/array fields (e.g. `metadata`, `config_json`, `branding`,
 `lockfile`, `integrations`, `resources`, `access_grants`) are typed as

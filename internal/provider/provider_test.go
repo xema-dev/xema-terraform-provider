@@ -60,8 +60,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 32 {
-		t.Fatalf("expected 32 resources, got %d", got)
+	if got := len(resources); got != 33 {
+		t.Fatalf("expected 33 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -146,6 +146,7 @@ var gatewayResources = map[string]bool{
 	"xema_service_consent":      true,
 	"xema_installation_binding": true,
 	"xema_federated_credential": true,
+	"xema_runner_enrollment":    true,
 }
 
 // TestEveryDataSourceReadsAManagedKind pins the data sources to the resource

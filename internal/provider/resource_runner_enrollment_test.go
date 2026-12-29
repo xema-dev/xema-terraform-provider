@@ -1,0 +1,174 @@
+// Copyright 2026 xema-dev
+// SPDX-License-Identifier: Apache-2.0
+
+package provider
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+
+	"github.com/xema-dev/xema-terraform-provider/internal/client"
+)
+
+const oneTimeCode = "ONE-TIME-CODE"
+
+// runnersServer is the runner routes of one place, of either scope. drainTo is
+// the state a drain leaves the runner in.
+type runnersServer struct {
+	rows    []map[string]any
+	drainTo string
+}
+
+func (s *runnersServer) start(t *testing.T) *fakeKindServer {
+	t.Helper()
+	return newFakeKindServer(t, func(c seenCall, w http.ResponseWriter) {
+		switch {
+		case c.Method == http.MethodGet:
+			items := []any{}
+			for _, row := range s.rows {
+				items = append(items, row)
+			}
+			writeJSON(w, map[string]any{"data": items, "pagination": map[string]any{"hasMore": false}})
+		case c.Method == http.MethodPost && strings.HasSuffix(c.Path, "/drain"):
+			s.rows[0]["desiredState"] = "revoked"
+			s.rows[0]["observedState"] = s.drainTo
+			writeData(w, s.rows[0])
+		case c.Method == http.MethodPost:
+			row := map[string]any{"id": "en-1", "executionTargetId": "t-1", "observedState": "pending_claim"}
+			for k, v := range c.Body {
+				row[k] = v
+			}
+			s.rows = append(s.rows, row)
+			answer := map[string]any{"claimCode": oneTimeCode, "challengeRef": oneTimeCode}
+			for k, v := range row {
+				answer[k] = v
+			}
+			writeData(w, answer)
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	})
+}
+
+func newRunners(t *testing.T, s *runnersServer, org string) (*runnerEnrollmentResource, *fakeKindServer) {
+	t.Helper()
+	srv := s.start(t)
+	return &runnerEnrollmentResource{
+		client: client.New(srv.URL, org, "tok", srv.Client()).WithAPIBaseURL(srv.URL),
+		wait:   20 * time.Millisecond, poll: time.Millisecond,
+	}, srv
+}
+
+func runnerPlan() runnerEnrollmentModel {
+	set := func(v string) types.Set { return types.SetValueMust(types.StringType, strList(v).Elements()) }
+	return runnerEnrollmentModel{
+		ID: types.StringUnknown(), ExecutionTargetID: types.StringValue("t-1"), Name: types.StringValue("box"),
+		AllowedEnvironmentIDs: set("development"), MaxTrustTier: types.StringValue("verified"),
+		AllowedLocalities: set("cloud"), AllowedKinds: set("cloud"), WorkKinds: set("jobs"),
+		InFlightPolicy: types.StringValue("cancel"),
+		ObservedState:  types.StringUnknown(), ClaimExpired: types.BoolUnknown(),
+	}
+}
+
+func createRunner(t *testing.T, r *runnerEnrollmentResource) resource.CreateResponse {
+	t.Helper()
+	ctx := context.Background()
+	sch := schemaOf(t, r)
+	obj := sch.Type().TerraformType(ctx).(tftypes.Object)
+	resp := resource.CreateResponse{State: tfsdk.State{Schema: sch, Raw: tftypes.NewValue(obj, nil)}}
+	r.Create(ctx, resource.CreateRequest{Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, runnerPlan()).Raw}}, &resp)
+	return resp
+}
+
+func TestRunnerEnrollmentKeepsNoCodeAndFollowsTheScope(t *testing.T) {
+	for org, route := range map[string]string{
+		"org-1": "/biome-host-api/runtimes/t-1/enrollments",
+		"":      "/biome-host-api/platform/runtimes/t-1/enrollments",
+	} {
+		r, srv := newRunners(t, &runnersServer{}, org)
+		resp := createRunner(t, r)
+		if resp.Diagnostics.HasError() {
+			t.Fatalf("create: %v", resp.Diagnostics)
+		}
+		if got := srv.called(http.MethodPost)[0].Path; got != route {
+			t.Fatalf("route = %s, want %s", got, route)
+		}
+		if strings.Contains(resp.State.Raw.String(), oneTimeCode) ||
+			strings.Contains(fmt.Sprint(resp.Diagnostics), oneTimeCode) {
+			t.Fatal("the one-time code must not reach state or diagnostics")
+		}
+		if resp.Diagnostics.WarningsCount() != 1 {
+			t.Fatalf("the create must say a person fetches the code: %v", resp.Diagnostics)
+		}
+	}
+}
+
+func TestRunnerEnrollmentReadKeepsWhatTheListLeavesOut(t *testing.T) {
+	ctx := context.Background()
+	s := &runnersServer{rows: []map[string]any{{
+		"id": "en-1", "executionTargetId": "t-1", "hostName": "box", "desiredState": "active",
+		"observedState": "active", "inFlightPolicy": "cancel",
+	}}}
+	r, _ := newRunners(t, s, "org-1")
+	sch := schemaOf(t, r)
+	prior := runnerPlan()
+	prior.ID, prior.ObservedState, prior.ClaimExpired = types.StringValue("en-1"), types.StringValue("active"), types.BoolValue(false)
+	before := stateFrom(t, sch, prior)
+	resp := resource.ReadResponse{State: before}
+	r.Read(ctx, resource.ReadRequest{State: before}, &resp)
+	if resp.Diagnostics.HasError() || !resp.State.Raw.Equal(before.Raw) {
+		t.Fatalf("read changed the state: %v %v", resp.Diagnostics, resp.State.Raw)
+	}
+
+	imported := resource.ImportStateResponse{State: tfsdk.State{Schema: sch, Raw: tftypes.NewValue(sch.Type().TerraformType(ctx), nil)}}
+	r.ImportState(ctx, resource.ImportStateRequest{ID: "t-1/en-1"}, &imported)
+	read := resource.ReadResponse{State: imported.State}
+	r.Read(ctx, resource.ReadRequest{State: imported.State}, &read)
+	var got runnerEnrollmentModel
+	read.State.Get(ctx, &got)
+	if got.Name.ValueString() != "box" || !got.AllowedEnvironmentIDs.IsNull() || !got.MaxTrustTier.IsNull() ||
+		len(got.WorkKinds.Elements()) != 1 {
+		t.Fatalf("imported = %+v", got)
+	}
+
+	s.rows[0]["observedState"] = "revoked"
+	gone := resource.ReadResponse{State: before}
+	r.Read(ctx, resource.ReadRequest{State: before}, &gone)
+	if !gone.State.Raw.IsNull() {
+		t.Fatal("a revoked runner must leave the state")
+	}
+}
+
+func TestRunnerEnrollmentDeleteWaitsForTheRevocation(t *testing.T) {
+	ctx := context.Background()
+	for _, drainTo := range []string{"revoked", "draining"} {
+		s := &runnersServer{drainTo: drainTo, rows: []map[string]any{{"id": "en-1", "observedState": "active"}}}
+		r, srv := newRunners(t, s, "org-1")
+		state := runnerPlan()
+		state.ID = types.StringValue("en-1")
+		state.ObservedState, state.ClaimExpired = types.StringValue("active"), types.BoolValue(false)
+		resp := resource.DeleteResponse{}
+		r.Delete(ctx, resource.DeleteRequest{State: stateFrom(t, schemaOf(t, r), state)}, &resp)
+		if len(srv.called(http.MethodPost)) != 1 {
+			t.Fatal("destroy drains once")
+		}
+		if drainTo == "revoked" {
+			if resp.Diagnostics.HasError() {
+				t.Fatalf("delete: %v", resp.Diagnostics)
+			}
+			continue
+		}
+		if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "confirm the machine is gone") {
+			t.Fatalf("diagnostics = %v", resp.Diagnostics)
+		}
+	}
+}
