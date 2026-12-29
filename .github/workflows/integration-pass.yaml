@@ -2,7 +2,7 @@
 # The xema-terraform-provider integration pass and unit pre-check on a runner (XEMA-6039, XEMA-6230). The Mac merges the queued
 # units and runs lint:syntax, then cuts the batch tip as lq-candidate/xema-terraform-provider/<batch>.
 # The candidate's dispatch starts the run on that branch; the `pass` job proves
-# that candidate through land-queue's `pass-remote` (lint:syntax, derive, types, then the checks: lint and the build-class tasks, then the release plan; it runs no tests, they run in test-lane.yaml). It publishes and
+# that candidate through land-queue's `pass-remote` (lint:syntax, derive, types, then the checks: lint and the build-class tasks, then the release plan; it runs no tests). It publishes and
 # pushes nothing: the job holds no git or GitHub write credential. Its log carries the verdict (`lq-proven <sha>` or
 # `lq-red <phase>`) and a framed bundle of its derive commits, which the Mac reads through gh, validates in
 # quarantine and lands. A unit is pre-checked the same way: the Mac pushes it to lq-precheck/xema-terraform-provider/<unit> and
