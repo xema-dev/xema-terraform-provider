@@ -242,6 +242,7 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewInstallationBindingResource,
 		NewServiceConsentResource,
 		NewExecutionTargetResource,
+		NewRunnerEnrollmentResource,
 	}
 }
 

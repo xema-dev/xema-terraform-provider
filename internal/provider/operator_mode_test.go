@@ -184,7 +184,7 @@ func TestOrgScopedConsumersFailInOperatorMode(t *testing.T) {
 		resp := &resource.ConfigureResponse{}
 		r.(resource.ResourceWithConfigure).Configure(ctx, resource.ConfigureRequest{ProviderData: cfgResp.ResourceData}, resp)
 		requireScopeDiagnostic(t, "resource "+meta.TypeName, resp.Diagnostics, meta.TypeName != "xema_org" && meta.TypeName != "xema_installation_binding" &&
-			meta.TypeName != "xema_execution_target")
+			meta.TypeName != "xema_execution_target" && meta.TypeName != "xema_runner_enrollment")
 	}
 	for _, f := range xp.DataSources(ctx) {
 		d := f()
