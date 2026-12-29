@@ -196,7 +196,11 @@ type APIError struct {
 	// UpstreamCode is the code of the service behind the control plane, when
 	// the answer relays its refusal.
 	UpstreamCode string `json:"upstreamCode"`
-	body         string
+	// Total and InUse are what a refusal to retire a resource in use names:
+	// how many things use it, and the first of them; empty otherwise.
+	Total int           `json:"total"`
+	InUse []ResourceUse `json:"inUse"`
+	body  string
 	// retryNote and cause are set when the client gave up re-sending.
 	retryNote string
 	cause     error

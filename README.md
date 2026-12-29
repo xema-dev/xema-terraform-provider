@@ -16,7 +16,7 @@ fallback.
 | ---------- | ---------------- | --------------------------------------------- |
 | `endpoint` | `XEMA_ENDPOINT`  | Gateway URL of control-plane-api: `https://api.<installation-domain>/api/control-plane-api` (dev: `https://api.dev.xema.dev/api/control-plane-api`); the provider appends `/control-plane/...` itself. |
 | `org`      | `XEMA_ORG`       | Xema organization id (optional; omit for operator mode). |
-| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed only by `xema_installation_binding` and `xema_service_consent`; they refuse without it. |
+| `api_base_url` | `XEMA_API_BASE_URL` | Gateway base URL, as the `xema` CLI uses it: a service is reached at `<api_base_url>/<service-name><path>`. Needed by the resources the table below marks `gateway`; they refuse without it. |
 | `token`    | `XEMA_TOKEN`     | Static bearer token (sensitive; expires and is never renewed): org-admin, or platform-admin in operator mode. A pipeline's own service-principal token works for `xema_biome_install` (see below). |
 | `client_id` | `XEMA_CLIENT_ID` | client_credentials mode: the service principal's client id. |
 | `client_secret` | `XEMA_CLIENT_SECRET` | client_credentials mode: its client secret (sensitive). |
@@ -222,6 +222,7 @@ namespace is reserved and refused.
 | `xema_connector_credential_binding` | `credential-binding` | credential-broker-api |
 | `xema_service_consent`          | (gateway, no kind)      | biome-host-api        |
 | `xema_installation_binding`     | (gateway, no kind)      | authorization-api     |
+| `xema_execution_target`         | (gateway, no kind)      | biome-host-api        |
 
 Opaque object/array fields (e.g. `metadata`, `config_json`, `branding`,
 `lockfile`, `integrations`, `resources`, `access_grants`) are typed as

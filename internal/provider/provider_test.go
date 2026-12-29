@@ -60,8 +60,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 31 {
-		t.Fatalf("expected 31 resources, got %d", got)
+	if got := len(resources); got != 32 {
+		t.Fatalf("expected 32 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -133,8 +133,8 @@ func TestResourceSchemasValid(t *testing.T) {
 		}
 	}
 
-	if got := len(xp.DataSources(context.Background())); got != 28 {
-		t.Fatalf("expected 28 data sources, got %d", got)
+	if got := len(xp.DataSources(context.Background())); got != 29 {
+		t.Fatalf("expected 29 data sources, got %d", got)
 	}
 }
 

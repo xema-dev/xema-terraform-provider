@@ -241,6 +241,7 @@ func (p *xemaProvider) Resources(_ context.Context) []func() resource.Resource {
 		NewSpaceResource,
 		NewInstallationBindingResource,
 		NewServiceConsentResource,
+		NewExecutionTargetResource,
 	}
 }
 
@@ -273,6 +274,7 @@ func (p *xemaProvider) DataSources(_ context.Context) []func() datasource.DataSo
 		NewOrgDataSource,
 		NewDeliverableSpecDataSource,
 		NewBiomeInstallDataSource,
+		NewExecutionTargetDataSource,
 		NewPortalDataSource,
 	}
 }

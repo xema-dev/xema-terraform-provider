@@ -42,7 +42,7 @@ func newFakeKindServer(t *testing.T, respond func(c seenCall, w http.ResponseWri
 	f := &fakeKindServer{}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		call := seenCall{Method: r.Method, Path: r.URL.EscapedPath()}
-		if r.Method == http.MethodPost || r.Method == http.MethodPut {
+		if r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch {
 			_ = json.NewDecoder(r.Body).Decode(&call.Body)
 		}
 		f.mu.Lock()

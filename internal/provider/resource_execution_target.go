@@ -1,0 +1,529 @@
+// Copyright 2026 xema-dev
+// SPDX-License-Identifier: Apache-2.0
+
+package provider
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+
+	"github.com/hashicorp/terraform-plugin-framework/attr"
+	"github.com/hashicorp/terraform-plugin-framework/diag"
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/booldefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/mapdefault"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+
+	"github.com/xema-dev/xema-terraform-provider/internal/client"
+)
+
+var (
+	_ resource.Resource                = (*executionTargetResource)(nil)
+	_ resource.ResourceWithConfigure   = (*executionTargetResource)(nil)
+	_ resource.ResourceWithImportState = (*executionTargetResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*executionTargetResource)(nil)
+)
+
+// An organization's place states who operates it. The provider sends these two
+// values on create and shows what the service stored.
+//
+// Deprecated: goes when the service no longer needs the two fields.
+const (
+	orgPlaceOperatorKind       = "organization_external"
+	orgPlaceCredentialDelivery = "one_time_exchange"
+)
+
+const (
+	spaceKindOrg    = "org"
+	spaceKindSystem = "system"
+
+	placeStatusProvisioning = "provisioning"
+	placeStatusActive       = "active"
+	placeStatusDraining     = "draining"
+	placeStatusRevoked      = "revoked"
+)
+
+var (
+	runtimeIsolationLevels = []string{"none", "process", "container", "vm"}
+	runnerLocalities       = []string{"cloud", "customer-private", "gpu"}
+	runnerTrustTiers       = []string{"untrusted", "verified", "trusted", "system"}
+	dataClassifications    = []string{"public", "internal", "confidential", "secret", "regulated"}
+)
+
+const platformPlacesSummary = "Platform places are not offered yet"
+
+const platformPlacesDetail = "The server does not offer platform places yet. Set the provider `org` (or XEMA_ORG) " +
+	"to manage an organization's place."
+
+type executionTargetResource struct {
+	client *client.Client
+}
+
+// NewExecutionTargetResource is the factory registered with the provider.
+func NewExecutionTargetResource() resource.Resource {
+	return &executionTargetResource{}
+}
+
+type executionTargetModel struct {
+	ID                    types.String `tfsdk:"id"`
+	Slug                  types.String `tfsdk:"slug"`
+	DisplayName           types.String `tfsdk:"display_name"`
+	Isolation             types.String `tfsdk:"isolation"`
+	Locality              types.String `tfsdk:"locality"`
+	MinTrustTier          types.String `tfsdk:"min_trust_tier"`
+	MaxTrustTier          types.String `tfsdk:"max_trust_tier"`
+	AllowedLocalities     types.Set    `tfsdk:"allowed_localities"`
+	Labels                types.Map    `tfsdk:"labels"`
+	MaxDataClassification types.String `tfsdk:"max_data_classification"`
+	IsDefault             types.Bool   `tfsdk:"is_default"`
+	Draining              types.Bool   `tfsdk:"draining"`
+	Status                types.String `tfsdk:"status"`
+	OwnerSpaceKind        types.String `tfsdk:"owner_space_kind"`
+	OperatorKind          types.String `tfsdk:"operator_kind"`
+	CredentialDelivery    types.String `tfsdk:"credential_delivery"`
+}
+
+func (r *executionTargetResource) Metadata(_ context.Context, req resource.MetadataRequest, resp *resource.MetadataResponse) {
+	resp.TypeName = req.ProviderTypeName + "_execution_target"
+}
+
+func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaRequest, resp *resource.SchemaResponse) {
+	keep := []planmodifier.String{stringplanmodifier.UseStateForUnknown()}
+	oneOf := func(description string, allowed []string) schema.StringAttribute {
+		return schema.StringAttribute{
+			Required:    true,
+			Description: description + " One of " + strings.Join(allowed, ", ") + ".",
+			Validators:  []validator.String{stringOneOfValidator{allowed: allowed}},
+		}
+	}
+	resp.Schema = schema.Schema{
+		Description: "A place to run (execution target) of the provider's organization, through biome-host-api. It " +
+			"needs the provider's `api_base_url` and `org`; platform places are not offered by the server yet. The " +
+			"service decides who may manage it; a machine login needs a custom role naming the operations. " +
+			"Destroying the resource retires the place, which the service refuses while anything uses it: nothing " +
+			"changes then and the place stays in state. Nothing is drained for you; set `draining = true`, apply, " +
+			"and destroy once the place is empty. A retired place keeps its slug, and declaring the slug again " +
+			"takes it back. Declare `is_default = true` on at most one place of the organization.",
+		Attributes: map[string]schema.Attribute{
+			"id": schema.StringAttribute{
+				Computed:      true,
+				Description:   "The id the service minted.",
+				PlanModifiers: keep,
+			},
+			"slug": schema.StringAttribute{
+				Required:      true,
+				Description:   "The place's name, unique in the organization; the import id. A change replaces the place.",
+				PlanModifiers: []planmodifier.String{stringplanmodifier.RequiresReplace()},
+			},
+			"display_name": schema.StringAttribute{
+				Required:    true,
+				Description: "The name shown to people.",
+			},
+			"isolation":      oneOf("How runs are kept apart.", runtimeIsolationLevels),
+			"locality":       oneOf("Where the place is.", runnerLocalities),
+			"min_trust_tier": oneOf("The lowest trust tier it takes.", runnerTrustTiers),
+			"max_trust_tier": oneOf("The highest trust tier it takes.", runnerTrustTiers),
+			"allowed_localities": schema.SetAttribute{
+				Required:    true,
+				ElementType: types.StringType,
+				Description: "The localities it admits; at least one of " + strings.Join(runnerLocalities, ", ") + ".",
+				Validators:  []validator.Set{setMinOneValidator{}},
+			},
+			"labels": schema.MapAttribute{
+				Optional:    true,
+				Computed:    true,
+				ElementType: types.StringType,
+				Default:     mapdefault.StaticValue(types.MapValueMust(types.StringType, map[string]attr.Value{})),
+				Description: "Labels of the place. The whole map is managed.",
+			},
+			"max_data_classification": schema.StringAttribute{
+				Optional: true,
+				Description: "The most sensitive data it takes, one of " + strings.Join(dataClassifications, ", ") +
+					"; unset for no stated maximum.",
+				Validators: []validator.String{stringOneOfValidator{allowed: dataClassifications}},
+			},
+			"is_default": schema.BoolAttribute{
+				Optional: true,
+				Computed: true,
+				Description: "Whether it is the organization's default place. Unset means not managed here: moving " +
+					"the default to another place then shows no change.",
+			},
+			"draining": schema.BoolAttribute{
+				Optional:    true,
+				Computed:    true,
+				Default:     booldefault.StaticBool(false),
+				Description: "Whether the place takes no new work.",
+			},
+			"status": schema.StringAttribute{
+				Computed:    true,
+				Description: "`provisioning`, `active`, `draining` or `failed`, as the service reports it.",
+			},
+			"owner_space_kind": schema.StringAttribute{
+				Computed:      true,
+				Description:   "The owner tier of the place, `org`.",
+				PlanModifiers: keep,
+			},
+			"operator_kind": schema.StringAttribute{
+				Computed:      true,
+				Description:   "Who operates the place, as the organization's place states it.",
+				PlanModifiers: keep,
+			},
+			"credential_delivery": schema.StringAttribute{
+				Computed:      true,
+				Description:   "How a runner of the place receives its credential.",
+				PlanModifiers: keep,
+			},
+		},
+	}
+}
+
+func (r *executionTargetResource) Configure(_ context.Context, req resource.ConfigureRequest, resp *resource.ConfigureResponse) {
+	r.client = clientFromProviderData(req.ProviderData, operatorScoped, &resp.Diagnostics)
+}
+
+// orgPlace reports whether the provider acts in an organization; without one
+// the place would be a platform place, which is refused.
+func orgPlace(c *client.Client, diags *diag.Diagnostics) bool {
+	if c.HasOrg() {
+		return true
+	}
+	diags.AddError(platformPlacesSummary, platformPlacesDetail)
+	return false
+}
+
+// ModifyPlan refuses a platform place at plan time.
+func (r *executionTargetResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if r.client == nil || req.Plan.Raw.IsNull() {
+		return
+	}
+	orgPlace(r.client, &resp.Diagnostics)
+}
+
+// apply sets the model from the place as the service holds it.
+func (m *executionTargetModel) apply(t *client.ExecutionTarget) {
+	m.ID = types.StringValue(t.ID)
+	m.Slug = types.StringValue(t.Slug)
+	m.DisplayName = types.StringValue(t.DisplayName)
+	m.Isolation = types.StringValue(t.Isolation)
+	m.Locality = types.StringValue(t.Locality)
+	m.MinTrustTier = types.StringValue(t.MinTrustTier)
+	m.MaxTrustTier = types.StringValue(t.MaxTrustTier)
+	localities := make([]attr.Value, len(t.AllowedLocalities))
+	for i, l := range t.AllowedLocalities {
+		localities[i] = types.StringValue(l)
+	}
+	m.AllowedLocalities = types.SetValueMust(types.StringType, localities)
+	labels := make(map[string]attr.Value, len(t.Labels))
+	for k, v := range t.Labels {
+		labels[k] = types.StringValue(v)
+	}
+	m.Labels = types.MapValueMust(types.StringType, labels)
+	m.MaxDataClassification = types.StringNull()
+	if t.MaxDataClassification != nil {
+		m.MaxDataClassification = types.StringValue(*t.MaxDataClassification)
+	}
+	m.IsDefault = types.BoolValue(t.IsDefault)
+	m.Draining = types.BoolValue(t.Status == placeStatusDraining)
+	m.Status = types.StringValue(t.Status)
+	m.OwnerSpaceKind = types.StringValue(t.OwnerSpaceKind)
+	m.OperatorKind = types.StringValue(t.OperatorKind)
+	m.CredentialDelivery = types.StringValue(t.CredentialDelivery)
+}
+
+// settings are the request fields of the attributes that differ from prior, or
+// of every attribute when prior is nil. `status` is not one of them.
+func (m executionTargetModel) settings(ctx context.Context, prior *executionTargetModel, diags *diag.Diagnostics) map[string]any {
+	body := map[string]any{}
+	changed := func(now, was attr.Value) bool { return prior == nil || !now.Equal(was) }
+	var before executionTargetModel
+	if prior != nil {
+		before = *prior
+	}
+	for _, f := range []struct {
+		name     string
+		now, was types.String
+	}{
+		{"displayName", m.DisplayName, before.DisplayName},
+		{"isolation", m.Isolation, before.Isolation},
+		{"locality", m.Locality, before.Locality},
+		{"minTrustTier", m.MinTrustTier, before.MinTrustTier},
+		{"maxTrustTier", m.MaxTrustTier, before.MaxTrustTier},
+	} {
+		if changed(f.now, f.was) {
+			body[f.name] = f.now.ValueString()
+		}
+	}
+	if changed(m.AllowedLocalities, before.AllowedLocalities) {
+		var localities []string
+		diags.Append(m.AllowedLocalities.ElementsAs(ctx, &localities, false)...)
+		body["allowedLocalities"] = localities
+	}
+	if changed(m.Labels, before.Labels) {
+		labels := map[string]string{}
+		diags.Append(m.Labels.ElementsAs(ctx, &labels, false)...)
+		body["labels"] = labels
+	}
+	if changed(m.MaxDataClassification, before.MaxDataClassification) {
+		// null clears the maximum.
+		if m.MaxDataClassification.IsNull() {
+			body["maxDataClassification"] = nil
+		} else {
+			body["maxDataClassification"] = m.MaxDataClassification.ValueString()
+		}
+	}
+	if !m.IsDefault.IsNull() && !m.IsDefault.IsUnknown() && changed(m.IsDefault, before.IsDefault) {
+		body["isDefault"] = m.IsDefault.ValueBool()
+	}
+	return body
+}
+
+// findPlace returns the place of the given owner tier with slug, nil when the
+// list holds none.
+func findPlace(ctx context.Context, c *client.Client, slug, ownerKind string) (*client.ExecutionTarget, error) {
+	places, err := c.ListExecutionTargets(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range places {
+		if places[i].Slug == slug && places[i].OwnerSpaceKind == ownerKind {
+			return &places[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// resumedStatus is the status a place that stops draining or is taken back
+// returns to: active once a runner is enrolled and working, else provisioning,
+// from which the first claim makes it active.
+func (r *executionTargetResource) resumedStatus(ctx context.Context, targetID string) (string, error) {
+	enrollments, err := r.client.ListRunnerEnrollments(ctx, targetID)
+	if err != nil {
+		return "", err
+	}
+	for _, e := range enrollments {
+		if e.ObservedState == placeStatusActive {
+			return placeStatusActive, nil
+		}
+	}
+	return placeStatusProvisioning, nil
+}
+
+func (r *executionTargetResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
+	var plan executionTargetModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+		return
+	}
+	body := plan.settings(ctx, nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if plan.MaxDataClassification.IsNull() {
+		delete(body, "maxDataClassification")
+	}
+	slug := plan.Slug.ValueString()
+	body["slug"] = slug
+	body["ownerSpaceKind"] = spaceKindOrg
+	body["operatorKind"] = orgPlaceOperatorKind
+	body["credentialDelivery"] = orgPlaceCredentialDelivery
+	place, err := r.client.CreateExecutionTarget(ctx, body)
+	var apiErr *client.APIError
+	switch {
+	case errors.As(err, &apiErr) && apiErr.Code == client.CodeExecutionTargetExists:
+		r.takeBack(ctx, plan, apiErr, resp)
+		return
+	case err != nil:
+		addGatewayError(&resp.Diagnostics, err, "Failed to create the place "+slug)
+		return
+	}
+	if plan.Draining.ValueBool() {
+		drained, err := r.client.UpdateExecutionTarget(ctx, slug, map[string]any{"status": placeStatusDraining})
+		if err != nil {
+			// The place exists: keep it in state.
+			plan.apply(place)
+			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+			addGatewayError(&resp.Diagnostics, err, "Created the place "+slug+" but failed to drain it")
+			return
+		}
+		place = drained
+	}
+	plan.apply(place)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// takeBack answers a create of a slug that is taken: a drained or retired place
+// of the organization is put back in service with the planned values; a place
+// in service is left alone.
+func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTargetModel, refused *client.APIError, resp *resource.CreateResponse) {
+	slug := plan.Slug.ValueString()
+	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
+	if err != nil {
+		addGatewayError(&resp.Diagnostics, err, "Failed to read the place "+slug)
+		return
+	}
+	if place == nil {
+		addGatewayError(&resp.Diagnostics, refused, "Failed to create the place "+slug)
+		return
+	}
+	if place.Status != placeStatusDraining && place.Status != placeStatusRevoked {
+		resp.Diagnostics.AddError("The place "+slug+" already exists",
+			fmt.Sprintf("It is in service (status %s). To manage it, import it: terraform import <address> %s",
+				place.Status, slug))
+		return
+	}
+	if place.OperatorKind != orgPlaceOperatorKind || place.CredentialDelivery != orgPlaceCredentialDelivery {
+		resp.Diagnostics.AddError("The place "+slug+" cannot be taken back",
+			fmt.Sprintf("It holds operator_kind %s with credential_delivery %s, and a new place states %s with %s. "+
+				"Neither can change: choose a new slug.",
+				place.OperatorKind, place.CredentialDelivery, orgPlaceOperatorKind, orgPlaceCredentialDelivery))
+		return
+	}
+	body := plan.settings(ctx, nil, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	status := placeStatusDraining
+	if !plan.Draining.ValueBool() {
+		if status, err = r.resumedStatus(ctx, place.ID); err != nil {
+			addGatewayError(&resp.Diagnostics, err, "Failed to read the runners of the place "+slug)
+			return
+		}
+	}
+	body["status"] = status
+	taken, err := r.client.UpdateExecutionTarget(ctx, slug, body)
+	if err != nil {
+		addGatewayError(&resp.Diagnostics, err, "Failed to take back the place "+slug)
+		return
+	}
+	resp.Diagnostics.AddWarning("Took back an existing place",
+		fmt.Sprintf("The place %s already existed (status %s) and is in use by this resource again, with the "+
+			"declared values.", slug, place.Status))
+	plan.apply(taken)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var state executionTargetModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+		return
+	}
+	place, err := findPlace(ctx, r.client, state.Slug.ValueString(), spaceKindOrg)
+	if err != nil {
+		addGatewayError(&resp.Diagnostics, err, "Failed to read the place "+state.Slug.ValueString())
+		return
+	}
+	if place == nil || place.Status == placeStatusRevoked {
+		resp.State.RemoveResource(ctx)
+		return
+	}
+	state.apply(place)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &state)...)
+}
+
+// Update sends only the attributes that changed: the service has no
+// precondition, so an unchanged one must not overwrite what someone else set.
+func (r *executionTargetResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
+	var plan, state executionTargetModel
+	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+		return
+	}
+	slug := plan.Slug.ValueString()
+	body := plan.settings(ctx, &state, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !plan.Draining.Equal(state.Draining) {
+		status := placeStatusDraining
+		if !plan.Draining.ValueBool() {
+			var err error
+			if status, err = r.resumedStatus(ctx, state.ID.ValueString()); err != nil {
+				addGatewayError(&resp.Diagnostics, err, "Failed to read the runners of the place "+slug)
+				return
+			}
+		}
+		body["status"] = status
+	}
+	var place *client.ExecutionTarget
+	var err error
+	if len(body) > 0 {
+		place, err = r.client.UpdateExecutionTarget(ctx, slug, body)
+	} else {
+		place, err = findPlace(ctx, r.client, slug, spaceKindOrg)
+	}
+	if err != nil {
+		addGatewayError(&resp.Diagnostics, err, "Failed to update the place "+slug)
+		return
+	}
+	if place == nil {
+		resp.Diagnostics.AddError("Failed to update the place "+slug, "The service no longer lists it.")
+		return
+	}
+	plan.apply(place)
+	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// Delete retires the place. A place in use is refused by the service, unchanged,
+// and stays in state. It is never retired by setting its status: that would end
+// a place with work on it.
+func (r *executionTargetResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
+	var state executionTargetModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || !orgPlace(r.client, &resp.Diagnostics) {
+		return
+	}
+	slug := state.Slug.ValueString()
+	err := r.client.RetireExecutionTarget(ctx, slug)
+	if err == nil {
+		return
+	}
+	var apiErr *client.APIError
+	if errors.As(err, &apiErr) && apiErr.Code == client.CodeExecutionTargetInUse {
+		resp.Diagnostics.AddError("Cannot retire the place "+slug+": it is in use", inUseDetail(apiErr))
+		return
+	}
+	// A 404 is the place being gone only when the list agrees; otherwise the
+	// service does not have the route.
+	if apiErr != nil && apiErr.Status == http.StatusNotFound {
+		if place, readErr := findPlace(ctx, r.client, slug, spaceKindOrg); readErr == nil &&
+			(place == nil || place.Status == placeStatusRevoked) {
+			return
+		}
+	}
+	addGatewayError(&resp.Diagnostics, err, "Failed to retire the place "+slug)
+}
+
+// inUseDetail lists what still uses a place, as the service named it.
+func inUseDetail(e *client.APIError) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Nothing was changed: the place keeps working and stays in state. %s", e.Error())
+	for _, u := range e.InUse {
+		fmt.Fprintf(&b, "\n  - %s %s", u.Kind, u.ID)
+		if u.Name != "" {
+			fmt.Fprintf(&b, " (%s)", u.Name)
+		}
+		if u.State != "" {
+			fmt.Fprintf(&b, ": %s", u.State)
+		}
+	}
+	if e.Total > len(e.InUse) {
+		fmt.Fprintf(&b, "\n  and %d more", e.Total-len(e.InUse))
+	}
+	b.WriteString("\nEnd these first. To stop new work while they finish, set `draining = true`, apply, and destroy later.")
+	return b.String()
+}
+
+// ImportState takes the slug.
+func (r *executionTargetResource) ImportState(ctx context.Context, req resource.ImportStateRequest, resp *resource.ImportStateResponse) {
+	resource.ImportStatePassthroughID(ctx, path.Root("slug"), req, resp)
+}
