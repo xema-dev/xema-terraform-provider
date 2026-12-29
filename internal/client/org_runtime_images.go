@@ -5,6 +5,7 @@ package client
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	neturl "net/url"
 )
@@ -153,11 +154,18 @@ type WorkspaceImageVariant struct {
 	BuiltAt        *string `json:"builtAt"`
 }
 
-// ListWorkspaceImageVariants lists the organization's variants.
+// ListWorkspaceImageVariants lists the organization's variants. The service
+// answers {"variants": [...]} with no envelope; a body without that member is an
+// error, so that it does not pass for an organization with no variant.
 func (c *Client) ListWorkspaceImageVariants(ctx context.Context) ([]WorkspaceImageVariant, error) {
 	var out struct {
-		Variants []WorkspaceImageVariant `json:"variants"`
+		Variants *[]WorkspaceImageVariant `json:"variants"`
 	}
-	err := c.doService(ctx, http.MethodGet, serviceContainerRegistryAPI, "/workspace-image-variants", nil, &out)
-	return out.Variants, err
+	if err := c.getBareService(ctx, serviceContainerRegistryAPI, "/workspace-image-variants", &out); err != nil {
+		return nil, err
+	}
+	if out.Variants == nil {
+		return nil, fmt.Errorf("decode response: %s answered without `variants`", serviceContainerRegistryAPI)
+	}
+	return *out.Variants, nil
 }
