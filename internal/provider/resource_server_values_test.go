@@ -20,6 +20,7 @@ import (
 // configuration leaves null that the server then fills is otherwise refused by
 // Terraform as an inconsistent result after apply.
 var notServerFilled = map[string]string{
+	"xema_org_runtime_image.registry_credential_binding_id":  "the author's binding: the server stores what it is given, else null",
 	"xema_execution_target.max_data_classification":          "the author's maximum: the server stores what it is given, else null",
 	"xema_provider.api_key":                                  "write-only secret: the API never returns it",
 	"xema_biome_install.accept_permissions":                  "operator intent sent with the install: the server never reports it, so the read-back keeps the configured value",

@@ -60,8 +60,8 @@ func TestProviderRegistersResourcesAndDataSources(t *testing.T) {
 	}
 
 	resources := xp.Resources(context.Background())
-	if got := len(resources); got != 33 {
-		t.Fatalf("expected 33 resources, got %d", got)
+	if got := len(resources); got != 36 {
+		t.Fatalf("expected 36 resources, got %d", got)
 	}
 
 	wantResources := map[string]bool{
@@ -133,8 +133,8 @@ func TestResourceSchemasValid(t *testing.T) {
 		}
 	}
 
-	if got := len(xp.DataSources(context.Background())); got != 29 {
-		t.Fatalf("expected 29 data sources, got %d", got)
+	if got := len(xp.DataSources(context.Background())); got != 30 {
+		t.Fatalf("expected 30 data sources, got %d", got)
 	}
 }
 
@@ -143,10 +143,19 @@ func TestResourceSchemasValid(t *testing.T) {
 // control-plane kind a data source could read. A federated credential is a
 // sub-resource of a service principal, with no kind of its own. A new entry needs that reason.
 var gatewayResources = map[string]bool{
-	"xema_service_consent":      true,
-	"xema_installation_binding": true,
-	"xema_federated_credential": true,
-	"xema_runner_enrollment":    true,
+	"xema_service_consent":        true,
+	"xema_installation_binding":   true,
+	"xema_federated_credential":   true,
+	"xema_runner_enrollment":      true,
+	"xema_org_runtime_image":      true,
+	"xema_org_runtime_boot_image": true,
+	"xema_process_org_image":      true,
+}
+
+// buildInputDataSources read something built outside Terraform that a resource
+// takes as input. A new entry needs that reason; none reads a preview of a lock.
+var buildInputDataSources = map[string]bool{
+	"xema_workspace_image_variant": true,
 }
 
 // TestEveryDataSourceReadsAManagedKind pins the data sources to the resource
@@ -173,6 +182,9 @@ func TestEveryDataSourceReadsAManagedKind(t *testing.T) {
 	for _, factory := range xp.DataSources(context.Background()) {
 		var meta datasource.MetadataResponse
 		factory().Metadata(context.Background(), datasource.MetadataRequest{ProviderTypeName: "xema"}, &meta)
+		if buildInputDataSources[meta.TypeName] {
+			continue
+		}
 		if _, ok := kinds[meta.TypeName]; !ok {
 			t.Errorf("data source %q reads no managed resource kind", meta.TypeName)
 			continue
