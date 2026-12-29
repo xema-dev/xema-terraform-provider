@@ -164,8 +164,8 @@ func TestExecutionTargetCreateTakesBackARetiredPlaceOnly(t *testing.T) {
 	}{
 		{name: "retired", status: "revoked", operator: "organization_external"},
 		{name: "retired, dead runner", status: "revoked", operator: "organization_external", runner: "revoked"},
-		{name: "revoked, runner", status: "revoked", operator: "organization_external", runner: "active", wantError: "import"},
-		{name: "revoked, rotating", status: "revoked", operator: "organization_external", runner: "rotating", wantError: "import"},
+		{name: "revoked, runner", status: "revoked", operator: "organization_external", runner: "active", wantError: "reopen"},
+		{name: "revoked, rotating", status: "revoked", operator: "organization_external", runner: "rotating", wantError: "reopen"},
 		{name: "drained", status: "draining", operator: "organization_external", wantError: "draining"},
 		{name: "in service", status: "active", operator: "organization_external", wantError: "import"},
 		{name: "operated otherwise", status: "revoked", operator: "platform_external", wantError: "choose a new slug"},
@@ -420,5 +420,36 @@ func TestExecutionTargetRefusesAPlatformPlace(t *testing.T) {
 	}
 	if len(srv.called(http.MethodPost)) != 0 {
 		t.Fatal("nothing may be sent without an organization")
+	}
+}
+
+func TestExecutionTargetRefusesADrainOfARevokedPlaceAndAnotherOrg(t *testing.T) {
+	ctx := context.Background()
+	for org, want := range map[string]string{"org-1": "draining = false", "org-2": "org-1"} {
+		s := &placesServer{rows: map[string]map[string]any{"build": placeRow("revoked")}, runner: "active"}
+		r, srv := newPlaces(t, s, org)
+		sch := schemaOf(t, r)
+		state := placePlan()
+		state.ID, state.Status, state.OwnerSpaceKind = types.StringValue("t-1"), types.StringValue("revoked"), types.StringValue("org")
+		state.OrgID = types.StringValue("org-1")
+		plan := state
+		plan.Draining = types.BoolValue(true)
+		updated := resource.UpdateResponse{State: stateFrom(t, sch, state)}
+		r.Update(ctx, resource.UpdateRequest{
+			Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, plan).Raw}, State: stateFrom(t, sch, state),
+		}, &updated)
+		if !updated.Diagnostics.HasError() || !strings.Contains(updated.Diagnostics.Errors()[0].Detail(), want) {
+			t.Fatalf("%s update: %v", org, updated.Diagnostics)
+		}
+		if org != "org-1" {
+			deleted := resource.DeleteResponse{}
+			r.Delete(ctx, resource.DeleteRequest{State: stateFrom(t, sch, state)}, &deleted)
+			if !deleted.Diagnostics.HasError() {
+				t.Fatal("another organization must not retire the place")
+			}
+		}
+		if len(srv.called(http.MethodPatch))+len(srv.called(http.MethodPost)) != 0 {
+			t.Fatalf("%s: nothing may be changed", org)
+		}
 	}
 }

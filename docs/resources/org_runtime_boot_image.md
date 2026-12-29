@@ -10,6 +10,9 @@ The service decides. A machine login (service principal) needs a custom role of 
 operations exactly: `workspace:org-runtime-image.list`, `.revisions.list`, `.boot-register` (register and withdraw) and
 `container-image:workspace-image-variant.list`.
 
+Register and withdraw admit a machine login. The image list, the revision reads and the variants read do not yet, so a
+plan or apply of this resource takes a person until the service admits it.
+
 ## Example
 
 ```terraform
@@ -58,10 +61,14 @@ until the variant is built again.
 Only a retired, withdrawn or removed selection leaves the state. What the service does not list at all is an error,
 and so is a provider speaking for another organization than `org_id`.
 
+A process running a withdrawn revision keeps running but cannot start again.
+
 ## Import
 
 ```shell
 terraform import xema_org_runtime_boot_image.tools <resource id>/<revision id>
 ```
 
-The service does not state `built_at`: after an import the first apply records the declared value and changes nothing.
+The service does not state `built_at`. After an import the first apply records the declared value only when the
+variant's build at that time has the imported digest; otherwise it fails and records nothing, and
+`terraform apply -replace=<address>` moves to the current build.

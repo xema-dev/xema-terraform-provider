@@ -27,7 +27,10 @@ To manage such a place, import it; the import and the next apply are the explici
 shows `draining = true -> false` unless the configuration declares `draining = true`.
 
 A place a person revoked while its runners stand stays in state with `status = "revoked"` and a warning, and Terraform
-does not put it back in service. A revoked place with no working runner cannot be told from a retired one: it leaves the
+does not put it back in service: a person must reopen it, and `draining` stays `false` until then.
+
+The service takes no expected version on a change. A change a person makes between the provider's read and its write,
+or after a plan was saved, can be overwritten, including a revoke: apply fresh plans, and check after an emergency act. A revoked place with no working runner cannot be told from a retired one: it leaves the
 state, and declaring it again takes it back.
 
 A place the service does not list is an error, never taken as gone, and so is a provider speaking for another

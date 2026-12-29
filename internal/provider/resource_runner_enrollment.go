@@ -44,7 +44,7 @@ const (
 var inFlightPolicies = []string{inFlightCancel, "allow_current"}
 
 var (
-	runnerKinds     = []string{"local", "cloud", "customer-edge", "gpu", "sandbox", "ci", "mcp_external"}
+	runnerKinds     = []string{"local", "cloud", "customer-edge", "gpu", "sandbox", "ci", "mcp-external"}
 	runnerWorkKinds = []string{workKindJobs, "processes"}
 	environmentSlug = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
 )

@@ -86,7 +86,7 @@ func New(endpoint, org, token string, httpClient *http.Client) *Client {
 		endpoint: strings.TrimRight(endpoint, "/"),
 		org:      org,
 		tokens:   oauth2.StaticTokenSource(&oauth2.Token{AccessToken: token, TokenType: "Bearer"}),
-		http:     httpClient,
+		http:     refusingDowngrade(httpClient),
 		now:      time.Now,
 		pause:    sleepContext,
 	}

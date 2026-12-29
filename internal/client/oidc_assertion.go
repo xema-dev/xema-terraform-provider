@@ -39,6 +39,7 @@ func AssertionSourceFromEnv(getenv func(string) string, audience string, httpCli
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: tokenRequestTimeout}
 	}
+	httpClient = refusingDowngrade(httpClient)
 	requestURL, requestToken := getenv(EnvGitHubRequestURL), getenv(EnvGitHubRequestToken)
 	switch {
 	case requestURL != "" && requestToken != "":

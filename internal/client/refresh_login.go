@@ -42,6 +42,7 @@ func NewRefreshLoginSource(cfg RefreshLoginConfig, httpClient *http.Client) (oau
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: tokenRequestTimeout}
 	}
+	httpClient = refusingDowngrade(httpClient)
 	oc := &oauth2.Config{
 		ClientID: cfg.ClientID,
 		Endpoint: oauth2.Endpoint{TokenURL: cfg.TokenEndpoint, AuthStyle: oauth2.AuthStyleInParams},

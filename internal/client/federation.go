@@ -77,6 +77,7 @@ func NewFederatedSource(cfg FederationConfig, httpClient *http.Client) (oauth2.T
 	if httpClient == nil {
 		httpClient = &http.Client{Timeout: tokenRequestTimeout}
 	}
+	httpClient = refusingDowngrade(httpClient)
 	exchange := &federatedExchange{
 		url:         joinServiceURL(cfg.APIBaseURL, serviceIdentityAPI, federationTokenPath),
 		realm:       cfg.Realm,

@@ -167,7 +167,8 @@ func (r *orgRuntimeImageResource) register(ctx context.Context, plan *orgRuntime
 		if registered.Settlement.LastError != nil {
 			reason = ": " + *registered.Settlement.LastError
 		}
-		return fmt.Errorf("the revision %s is registered but is not the stable release (%s)%s",
+		return fmt.Errorf("the revision %s is registered but is not the stable release (%s)%s. Apply again to ask "+
+			"once more; if it is released later, import the image",
 			registered.Revision.RevisionID, registered.Settlement.Outcome, reason)
 	}
 	plan.ID = types.StringValue(registered.Identity.ResourceID)
@@ -199,8 +200,9 @@ func (r *orgRuntimeImageResource) Create(ctx context.Context, req resource.Creat
 		}
 		if after != nil && !after.Retired {
 			resp.Diagnostics.AddError("The image "+slug+" already has a release",
-				fmt.Sprintf("Somebody released it, and Terraform does not replace that by itself. To manage it, "+
-					"import it: terraform import <address> %s", existing.ResourceID))
+				fmt.Sprintf("Somebody released it, or an earlier apply whose answer was lost or whose release settled late. "+
+					"Terraform does not replace a release by itself. To manage it, import it: terraform import "+
+					"<address> %s", existing.ResourceID))
 			return
 		}
 	}

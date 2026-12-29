@@ -59,7 +59,7 @@ resource "xema_runner_enrollment" "build_1" {
 - `allowed_environment_ids` (Set of String) The environments it may work for, as slugs; at least one.
 - `max_trust_tier` (String) `untrusted`, `verified`, `trusted` or `system`.
 - `allowed_localities` (Set of String) Exactly one of `cloud`, `customer-private`, `gpu`.
-- `allowed_kinds` (Set of String) Exactly one of `local`, `cloud`, `customer-edge`, `gpu`, `sandbox`, `ci`, `mcp_external`.
+- `allowed_kinds` (Set of String) Exactly one of `local`, `cloud`, `customer-edge`, `gpu`, `sandbox`, `ci`, `mcp-external`.
 
 ### Optional
 

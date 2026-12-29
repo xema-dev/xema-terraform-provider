@@ -184,7 +184,9 @@ func (r *orgRuntimeBootImageResource) Read(ctx context.Context, req resource.Rea
 
 // Update is planned when `built_at` is first declared after an import, written
 // another way, or was not known at plan time. It records the declared value and
-// changes nothing; another instant needs a new plan, which replaces.
+// changes nothing; another instant needs a new plan, which replaces. After an
+// import the declared build must be the imported image: the service does not
+// state `built_at`.
 func (r *orgRuntimeBootImageResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
 	var plan, state orgRuntimeBootImageModel
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
@@ -197,7 +199,36 @@ func (r *orgRuntimeBootImageResource) Update(ctx context.Context, req resource.U
 			"`built_at` was not known when the plan was made. Nothing was changed: apply again.")
 		return
 	}
+	if state.BuiltAt.IsNull() {
+		same, err := r.buildIsImage(ctx, plan, state.Digest.ValueString())
+		if err != nil {
+			addGatewayError(&resp.Diagnostics, err, "Failed to read the variant "+plan.VariantSlug.ValueString())
+			return
+		}
+		if !same {
+			resp.Diagnostics.AddError("`built_at` is not the imported image's build",
+				fmt.Sprintf("The variant %s has no build at %s with the digest %s, so it is not recorded. To move to "+
+					"the current build, replace the resource: terraform apply -replace=<address>",
+					plan.VariantSlug.ValueString(), plan.BuiltAt.ValueString(), state.Digest.ValueString()))
+			return
+		}
+	}
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// buildIsImage reports whether the variant's build at the declared `built_at`
+// is the image with digest.
+func (r *orgRuntimeBootImageResource) buildIsImage(ctx context.Context, m orgRuntimeBootImageModel, digest string) (bool, error) {
+	variants, err := r.client.ListWorkspaceImageVariants(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, v := range variants {
+		if v.Slug == m.VariantSlug.ValueString() && v.BuiltAt != nil && v.RegistryRef != nil {
+			return sameInstant(*v.BuiltAt, m.BuiltAt.ValueString()) && strings.HasSuffix(*v.RegistryRef, "@"+digest), nil
+		}
+	}
+	return false, nil
 }
 
 // sharedWithNewerBuild reports whether the variant was built again since this

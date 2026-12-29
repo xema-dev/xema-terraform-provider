@@ -8,6 +8,9 @@ The boot image one of the organization's processes runs, through biome-host-api.
 The service decides. A machine login (service principal) needs a custom role of its organization that names these
 operations exactly: `biome:platform.lifecycle.processes.read` and `biome:process.org-image.select` (select and remove).
 
+Select and remove admit a machine login. The process read does not yet, so a plan or apply of this resource takes a
+person until the service admits it.
+
 ## Example
 
 ```terraform
