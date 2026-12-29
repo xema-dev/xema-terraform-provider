@@ -20,6 +20,10 @@ Destroy drains the runner: it takes no new work and is revoked. The provider wai
 because the name is free only then. If that does not come, the destroy fails and the runner stays in state; when the
 machine no longer exists, a person confirms that on the runner and you destroy again.
 
+Only a runner the service lists as `revoked` leaves the state. A runner missing from the list of its place, on a refresh
+or a destroy, is an error and stays in state: check the provider's `org`, and if the runner is really gone run
+`terraform state rm <address>`.
+
 ## Example
 
 ```terraform

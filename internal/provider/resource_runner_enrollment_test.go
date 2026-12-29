@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -22,10 +23,13 @@ import (
 const oneTimeCode = "ONE-TIME-CODE"
 
 // runnersServer is the runner routes of one place, of either scope. drainTo is
-// the state a drain leaves the runner in.
+// the state a drain leaves the runner in. drainStatus, when set, is what a drain
+// is refused with; drainForgets empties the list once a drain is accepted.
 type runnersServer struct {
-	rows    []map[string]any
-	drainTo string
+	rows         []map[string]any
+	drainTo      string
+	drainStatus  int
+	drainForgets bool
 }
 
 func (s *runnersServer) start(t *testing.T) *fakeKindServer {
@@ -39,9 +43,16 @@ func (s *runnersServer) start(t *testing.T) *fakeKindServer {
 			}
 			writeJSON(w, map[string]any{"data": items, "pagination": map[string]any{"hasMore": false}})
 		case c.Method == http.MethodPost && strings.HasSuffix(c.Path, "/drain"):
+			if s.drainStatus != 0 {
+				writeAPIError(w, s.drainStatus, "NOT_FOUND", "no such runner")
+				return
+			}
 			s.rows[0]["desiredState"] = "revoked"
 			s.rows[0]["observedState"] = s.drainTo
 			writeData(w, s.rows[0])
+			if s.drainForgets {
+				s.rows = nil
+			}
 		case c.Method == http.MethodPost:
 			row := map[string]any{"id": "en-1", "executionTargetId": "t-1", "observedState": "pending_claim"}
 			for k, v := range c.Body {
@@ -169,6 +180,70 @@ func TestRunnerEnrollmentDeleteWaitsForTheRevocation(t *testing.T) {
 		}
 		if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), "confirm the machine is gone") {
 			t.Fatalf("diagnostics = %v", resp.Diagnostics)
+		}
+	}
+}
+
+func enrolledRunnerState(t *testing.T, r *runnerEnrollmentResource) tfsdk.State {
+	t.Helper()
+	m := runnerPlan()
+	m.ID = types.StringValue("en-1")
+	m.ObservedState, m.ClaimExpired = types.StringValue("active"), types.BoolValue(false)
+	return stateFrom(t, schemaOf(t, r), m)
+}
+
+func requireAbsentRunner(t *testing.T, diags diag.Diagnostics, scope string) {
+	t.Helper()
+	if !diags.HasError() {
+		t.Fatal("an unlisted runner must be an error")
+	}
+	detail := diags.Errors()[0].Detail()
+	for _, want := range []string{"en-1", "t-1", scope, "Nothing was changed in state", "terraform state rm <address>"} {
+		if !strings.Contains(detail, want) {
+			t.Fatalf("detail lacks %q: %s", want, detail)
+		}
+	}
+}
+
+func TestRunnerEnrollmentAbsentFromTheListKeepsTheState(t *testing.T) {
+	ctx := context.Background()
+	for org, scope := range map[string]string{"org-1": "the organization org-1", "": "the platform"} {
+		r, _ := newRunners(t, &runnersServer{}, org)
+		before := enrolledRunnerState(t, r)
+		read := resource.ReadResponse{State: before}
+		r.Read(ctx, resource.ReadRequest{State: before}, &read)
+		requireAbsentRunner(t, read.Diagnostics, scope)
+		if !read.State.Raw.Equal(before.Raw) {
+			t.Fatal("read must keep the state")
+		}
+
+		r, _ = newRunners(t, &runnersServer{drainStatus: http.StatusNotFound}, org)
+		refused := resource.DeleteResponse{State: before}
+		r.Delete(ctx, resource.DeleteRequest{State: before}, &refused)
+		requireAbsentRunner(t, refused.Diagnostics, scope)
+
+		s := &runnersServer{drainTo: "draining", drainForgets: true,
+			rows: []map[string]any{{"id": "en-1", "observedState": "active"}}}
+		r, _ = newRunners(t, s, org)
+		drained := resource.DeleteResponse{State: before}
+		r.Delete(ctx, resource.DeleteRequest{State: before}, &drained)
+		requireAbsentRunner(t, drained.Diagnostics, scope)
+		if !strings.Contains(drained.Diagnostics.Errors()[0].Detail(), "its end cannot be confirmed") {
+			t.Fatalf("diagnostics = %v", drained.Diagnostics)
+		}
+	}
+}
+
+func TestRunnerEnrollmentDeleteOnARefusedDrainFollowsTheList(t *testing.T) {
+	ctx := context.Background()
+	for observed, gone := range map[string]bool{"revoked": true, "active": false} {
+		s := &runnersServer{drainStatus: http.StatusNotFound,
+			rows: []map[string]any{{"id": "en-1", "observedState": observed}}}
+		r, _ := newRunners(t, s, "org-1")
+		resp := resource.DeleteResponse{}
+		r.Delete(ctx, resource.DeleteRequest{State: enrolledRunnerState(t, r)}, &resp)
+		if resp.Diagnostics.HasError() == gone {
+			t.Fatalf("%s: diagnostics = %v", observed, resp.Diagnostics)
 		}
 	}
 }

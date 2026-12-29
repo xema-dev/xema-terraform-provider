@@ -113,6 +113,12 @@ func (c *Client) HasOrg() bool {
 	return c.org != "" || c.orgPending
 }
 
+// Org is the org the client is bound to, empty in operator mode and while the
+// org is pending.
+func (c *Client) Org() string {
+	return c.org
+}
+
 // Handle is the create-time response: the service-minted physical id plus the
 // stable managed key proving IaC ownership.
 type Handle struct {
