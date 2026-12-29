@@ -107,9 +107,6 @@ func (c *Client) WithTokenSource(tokens oauth2.TokenSource) *Client {
 	return c
 }
 
-// Org is the organization the client speaks for, empty without one.
-func (c *Client) Org() string { return c.org }
-
 // HasOrg reports whether the client is bound to an org. A client without one
 // runs in operator mode and may only call installation-scoped routes.
 func (c *Client) HasOrg() bool {
