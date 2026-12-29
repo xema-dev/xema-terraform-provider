@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -60,7 +61,7 @@ func (s *imagesServer) start(t *testing.T) *fakeKindServer {
 		case c.Method == http.MethodGet && strings.HasSuffix(c.Path, "/revisions"):
 			writeData(w, list(s.revisions))
 		case c.Method == http.MethodGet && strings.HasSuffix(c.Path, "/workspace-image-variants"):
-			writeData(w, map[string]any{"variants": []any{s.variant}})
+			writeJSON(w, map[string]any{"variants": []any{s.variant}})
 		case c.Method == http.MethodPost && c.Path == imagesRoute:
 			key := c.Body["idempotencyKey"].(string)
 			rev, ok := s.keys[key]
@@ -176,6 +177,70 @@ func TestBootImageSharedWithANewerBuildIsNotWithdrawn(t *testing.T) {
 		resp := resource.DeleteResponse{}
 		r.Delete(ctx, resource.DeleteRequest{State: state}, &resp)
 		if resp.Diagnostics.HasError() || len(srv.called(http.MethodPost)) != tc.withdrawals {
+			t.Fatalf("%s: withdrawals = %d, diagnostics = %v", name, len(srv.called(http.MethodPost)), resp.Diagnostics)
+		}
+	}
+}
+
+func TestWorkspaceImageVariantReadsTheBareAnswer(t *testing.T) {
+	ctx := context.Background()
+	s := &imagesServer{variant: map[string]any{
+		"id": "var-1", "slug": "tools", "status": "ready", "builtAt": "2026-01-01T00:00:00Z", "bootImageClass": "common",
+	}}
+	srv := s.start(t)
+	d := &workspaceImageVariantDataSource{client: client.New(srv.URL, "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+	var sr datasource.SchemaResponse
+	d.Schema(ctx, datasource.SchemaRequest{}, &sr)
+	empty := tftypes.NewValue(sr.Schema.Type().TerraformType(ctx), nil)
+	cfg := tfsdk.State{Schema: sr.Schema, Raw: empty}
+	cfg.Set(ctx, &workspaceImageVariantModel{
+		ID: types.StringNull(), Slug: types.StringValue("tools"), Status: types.StringNull(),
+		BuiltAt: types.StringNull(), BootImageClass: types.StringNull(),
+	})
+	resp := datasource.ReadResponse{State: tfsdk.State{Schema: sr.Schema, Raw: empty}}
+	d.Read(ctx, datasource.ReadRequest{Config: tfsdk.Config{Schema: sr.Schema, Raw: cfg.Raw}}, &resp)
+	if resp.Diagnostics.HasError() {
+		t.Fatalf("read: %v", resp.Diagnostics)
+	}
+	var got workspaceImageVariantModel
+	resp.State.Get(ctx, &got)
+	if got.ID.ValueString() != "var-1" || got.Status.ValueString() != "ready" ||
+		got.BuiltAt.ValueString() != "2026-01-01T00:00:00Z" || got.BootImageClass.ValueString() != "common" {
+		t.Fatalf("got = %+v", got)
+	}
+}
+
+// A body without `variants` is not an empty list: the destroy cannot tell
+// whether a newer build shares the revision, so it withdraws nothing.
+func TestBootImageIsNotWithdrawnWithoutTheVariants(t *testing.T) {
+	ctx := context.Background()
+	for name, tc := range map[string]struct {
+		body        map[string]any
+		refused     bool
+		withdrawals int
+	}{
+		"no member":   {body: map[string]any{}, refused: true},
+		"enveloped":   {body: map[string]any{"data": map[string]any{"variants": []any{}}}, refused: true},
+		"null":        {body: map[string]any{"variants": nil}, refused: true},
+		"empty array": {body: map[string]any{"variants": []any{}}, withdrawals: 1},
+	} {
+		srv := newFakeKindServer(t, func(c seenCall, w http.ResponseWriter) {
+			if c.Method == http.MethodGet {
+				writeJSON(w, tc.body)
+				return
+			}
+			writeData(w, map[string]any{})
+		})
+		r := &orgRuntimeBootImageResource{client: client.New(srv.URL, "org-1", "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+		state := stateFrom(t, schemaOf(t, r), orgRuntimeBootImageModel{
+			ID: types.StringValue("img-1/rev-1"), VariantSlug: types.StringValue("tools"),
+			BuiltAt: types.StringValue("2026-01-01T00:00:00Z"), ResourceID: types.StringValue("img-1"),
+			RevisionID: types.StringValue("rev-1"), Digest: types.StringValue("sha256:a"),
+			BootImageClass: types.StringValue("common"), OrgID: types.StringValue("org-1"),
+		})
+		resp := resource.DeleteResponse{}
+		r.Delete(ctx, resource.DeleteRequest{State: state}, &resp)
+		if resp.Diagnostics.HasError() != tc.refused || len(srv.called(http.MethodPost)) != tc.withdrawals {
 			t.Fatalf("%s: withdrawals = %d, diagnostics = %v", name, len(srv.called(http.MethodPost)), resp.Diagnostics)
 		}
 	}

@@ -66,22 +66,43 @@ func (c *Client) doService(ctx context.Context, method, service, path string, bo
 	return err
 }
 
+// sendService is send on a gateway service, naming the service in a refusal.
+func (c *Client) sendService(ctx context.Context, method, service, path string, withOrg bool) ([]byte, error) {
+	u, err := c.serviceURL(service, path)
+	if err != nil {
+		return nil, err
+	}
+	_, raw, err := c.send(ctx, method, u, nil, nil, withOrg)
+	var apiErr *APIError
+	if errors.As(err, &apiErr) {
+		apiErr.Service = service
+	}
+	return raw, err
+}
+
+// getBareService is an org-scoped GET on a service that answers without the
+// {"data": ...} envelope: the whole body is decoded into out. Such a service
+// registers no response envelope; every other one is read with doService. out
+// must let its caller tell a missing member from an empty one.
+func (c *Client) getBareService(ctx context.Context, service, path string, out any) error {
+	raw, err := c.sendService(ctx, http.MethodGet, service, path, true)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(raw, out); err != nil {
+		return fmt.Errorf("decode response of %s: %w", service, err)
+	}
+	return nil
+}
+
 // getServicePage reads one page of a cursor-paginated gateway list
 // ({"data": [...], "pagination": {...}}) into items and returns the cursor of
 // the next page, empty when this was the last. An answer that does not say
 // whether more follows, or where, is an error: a partial list must not pass for
 // the whole one. withOrg is false for an installation-scoped route.
 func (c *Client) getServicePage(ctx context.Context, service, path string, items any, withOrg bool) (string, error) {
-	u, err := c.serviceURL(service, path)
+	raw, err := c.sendService(ctx, http.MethodGet, service, path, withOrg)
 	if err != nil {
-		return "", err
-	}
-	_, raw, err := c.send(ctx, http.MethodGet, u, nil, nil, withOrg)
-	if err != nil {
-		var apiErr *APIError
-		if errors.As(err, &apiErr) {
-			apiErr.Service = service
-		}
 		return "", err
 	}
 	if err := decodeData(raw, items); err != nil {
