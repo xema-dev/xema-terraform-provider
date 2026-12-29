@@ -1,5 +1,5 @@
 # GENERATED from tooling/ci/ci-steps/gitleaks.action.yml
-# source-sha256: c8a22428e7c16d2f2dab04eacaff2e938ba5628f490838e9a74dc718121070af
+# source-sha256: 65e4c86bb74a66966390dee77bf0fdf739b8f562be2cf8ff51940b8921463865
 name: gitleaks
 description: >-
   Scan the tracked tree at HEAD for tokens and private keys with a pinned, checksum-verified gitleaks (no gitleaks-action: it needs a
@@ -142,12 +142,12 @@ runs:
           # `--diff-merges=remerge` prints no patch for an octopus merge (git: "Skipping remerge-diff for octopus merges"), so a key that exists only in its own tree would never be graded: refused.
           octopus="$(git --no-replace-objects -C "${src}" rev-list --min-parents=3 "${base}..${head_sha}")"
           if [ -n "${octopus}" ]; then echo "::error::the range ${base}..HEAD holds an octopus merge (three or more parents): $(echo ${octopus} | tr '\n' ' '): its own changes cannot be graded; merge the branches two at a time"; exit 1; fi
-          # An empty range is legitimate when HEAD is the base, or when the landing tip already contains HEAD (the landing branch moved while the run was queued): that
-          # tip was judged there. Only a proof counts: the ancestry read in the bare clone against the pinned tip, on a whole (not shallow) history.
+          # An empty range is legitimate when HEAD is the base, or when the landing tip already contains HEAD (the landing branch moved while the run was queued): those
+          # commits are on the landing branch already, so they are no range to scan here (this step never judged one pushed there directly). Only a proof counts: the ancestry read in the bare clone against the pinned tip, on a whole (not shallow) history.
           if [ "${count}" = 0 ] && [ "${head_sha}" != "${base_sha}" ]; then
             shallow="$(git -C "${src}" rev-parse --is-shallow-repository)"
             if [ "${shallow}" = false ] && git --no-replace-objects -C "${src}" merge-base --is-ancestor "${head_sha}" "${base_sha}"; then
-              echo "gitleaks: ${base_ref} (${base_sha}) already contains HEAD ${head_sha}: judged there, nothing to scan"
+              echo "gitleaks: ${base_ref} (${base_sha}) already contains HEAD ${head_sha}: nothing new in this range, nothing to scan"
               exit 0
             fi
             echo "::error::the range ${base}..HEAD holds 0 commits and ${base_ref} is not proven to contain HEAD (shallow history: ${shallow})"; exit 1

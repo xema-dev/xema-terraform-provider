@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // GENERATED from tooling/ci/ci-parallelism.mjs
-// source-sha256: f1bbe0b1427769729f8f1c448eee946b2615d19f83be9d843a755f061d19de6e
+// source-sha256: 45005c20fb4c06251ec99aa05b9c4087c6ff7621f7302de6dafd916eb09eaeab
 // CI parallelism derived from the runner's REAL limits, not hand-picked per repo.
 //
 // This is the ONE canonical source. It is generated verbatim into each adopting
@@ -27,7 +27,8 @@
 //   idle  = min(JEST_WORKER, H * WORKER_IDLE_HEAP_PERCENT / 100), H = the jest workers' V8 heap ceiling
 // XEMA_CI_TEST_TASKS = T (the tasks one turbo invocation runs together): turbo = min(T, max(1, floor(B / (JEST_BASE + JEST_WORKER)))),
 //   jest = clamp(min(floor((B / turbo - JEST_BASE) / JEST_WORKER), max(1, floor(C / turbo))), 1, cap). M is here the lower of the cgroup limit and
-//   MemAvailable, floored at RESERVE + SLOT. turbo stays T when XEMA_CI_TURBO_CONCURRENCY is already set or MemAvailable cannot be read.
+//   MemAvailable, floored at RESERVE + SLOT. turbo stays T when XEMA_CI_TURBO_CONCURRENCY is already set, or under a cgroup limit when
+//   MemAvailable cannot be read (with no cgroup limit that is an error).
 //   Never refused: when turbo * (JEST_BASE + JEST_WORKER) > B it warns and keeps one worker per task.
 // Invariants, asserted at runtime (without XEMA_CI_TEST_TASKS): turbo * (JEST_BASE + jest * JEST_WORKER) <= B, turbo * jest <= C.
 import { readdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
