@@ -209,7 +209,9 @@ func orgPlace(c *client.Client, diags *diag.Diagnostics) bool {
 
 // ModifyPlan refuses a platform place at plan time, and plans no change to a
 // revoked place: Terraform never undoes a person's act. A new slug still
-// replaces it.
+// replaces it. A maximum set or unset on one side only stays planned: core
+// refuses a planned value that is neither the configuration's nor, with both
+// set, the prior one.
 func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if !req.Plan.Raw.IsNull() && r.client != nil && !orgPlace(r.client, &resp.Diagnostics) {
 		return
@@ -229,6 +231,10 @@ func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.M
 			return
 		}
 		resp.Plan.Raw = req.State.Raw
+		if plan.MaxDataClassification.IsNull() != state.MaxDataClassification.IsNull() {
+			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("max_data_classification"),
+				plan.MaxDataClassification)...)
+		}
 	}
 	slug := state.Slug.ValueString()
 	resp.Diagnostics.AddWarning("The place "+slug+" is retired in Xema",
@@ -461,10 +467,6 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		return
 	}
 	slug := plan.Slug.ValueString()
-	body := plan.settings(ctx, &state, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
 	// The plan may be older than a revoke: read the place before changing it.
 	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
 	if err != nil {
@@ -475,9 +477,28 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		addAbsent(r.client, &resp.Diagnostics, "the place "+slug)
 		return
 	}
-	if place.Status == placeStatusRevoked {
+	retired := place.Status == placeStatusRevoked
+	switch {
+	case state.Status.ValueString() == placeStatusRevoked && retired:
+		// Only ModifyPlan's maximum is planned here. The result must be the
+		// plan; the next read shows the service's value again.
+		resp.Diagnostics.AddWarning("The place "+slug+" is retired in Xema",
+			"Its maximum data classification was not applied. A person turns it on in Xema ("+reopenHow(slug)+
+				"), then apply again.")
+		resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+		return
+	case state.Status.ValueString() == placeStatusRevoked:
+		// Going on would return other values than the planned ones.
+		resp.Diagnostics.AddError("The place "+slug+" is no longer retired",
+			"It was turned on after the plan was made. Nothing was changed: plan again.")
+		return
+	case retired:
 		resp.Diagnostics.AddError("The place "+slug+" is retired in Xema",
 			"It was revoked after the plan was made. Nothing was changed: plan again.")
+		return
+	}
+	body := plan.settings(ctx, &state, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	if !plan.Draining.Equal(state.Draining) {
