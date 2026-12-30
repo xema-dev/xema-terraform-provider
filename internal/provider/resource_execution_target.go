@@ -358,7 +358,7 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 		r.takeBack(ctx, plan, apiErr, resp)
 		return
 	case err != nil:
-		addPlaceError(&resp.Diagnostics, err, "Failed to create the place "+slug)
+		addPlaceError(&resp.Diagnostics, false, err, "Failed to create the place "+slug)
 		return
 	}
 	if plan.Draining.ValueBool() {
@@ -368,7 +368,7 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 			plan.apply(place)
 			plan.OrgID = types.StringValue(r.client.Org())
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-			addPlaceError(&resp.Diagnostics, err, "Created the place "+slug+" but failed to drain it")
+			addPlaceError(&resp.Diagnostics, false, err, "Created the place "+slug+" but failed to drain it")
 			return
 		}
 		place = drained
@@ -392,17 +392,17 @@ func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTa
 	summary := "Failed to create the place " + slug
 	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, summary)
+		addPlaceError(&resp.Diagnostics, false, err, summary)
 		return
 	}
 	if place == nil {
-		addPlaceError(&resp.Diagnostics, refused, summary)
+		addPlaceError(&resp.Diagnostics, false, refused, summary)
 		return
 	}
 	working := false
 	if place.Status == placeStatusRevoked {
 		if working, err = r.hasWorkingRunner(ctx, place.ID); err != nil {
-			addPlaceError(&resp.Diagnostics, err, summary)
+			addPlaceError(&resp.Diagnostics, false, err, summary)
 			return
 		}
 	}
@@ -435,7 +435,7 @@ func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTa
 	}
 	taken, err := r.client.UpdateExecutionTarget(ctx, slug, body)
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, "Failed to take back the place "+slug)
+		addPlaceError(&resp.Diagnostics, false, err, "Failed to take back the place "+slug)
 		return
 	}
 	resp.Diagnostics.AddWarning("Took back a retired place",
@@ -455,7 +455,7 @@ func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadReq
 	slug := state.Slug.ValueString()
 	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, "Failed to read the place "+slug)
+		addPlaceError(&resp.Diagnostics, false, err, "Failed to read the place "+slug)
 		return
 	}
 	if place == nil {
@@ -467,7 +467,7 @@ func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadReq
 		// place, and dropping it would let the next apply undo that.
 		working, err := r.hasWorkingRunner(ctx, place.ID)
 		if err != nil {
-			addPlaceError(&resp.Diagnostics, err, "Failed to read the runners of the place "+slug)
+			addPlaceError(&resp.Diagnostics, false, err, "Failed to read the runners of the place "+slug)
 			return
 		}
 		if !working {
@@ -509,7 +509,7 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		if !plan.Draining.ValueBool() {
 			var err error
 			if status, err = r.resumedStatus(ctx, state.ID.ValueString()); err != nil {
-				addPlaceError(&resp.Diagnostics, err, "Failed to read the runners of the place "+slug)
+				addPlaceError(&resp.Diagnostics, false, err, "Failed to read the runners of the place "+slug)
 				return
 			}
 		}
@@ -523,7 +523,7 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		place, err = findPlace(ctx, r.client, slug, spaceKindOrg)
 	}
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, "Failed to update the place "+slug)
+		addPlaceError(&resp.Diagnostics, false, err, "Failed to update the place "+slug)
 		return
 	}
 	if place == nil {
@@ -563,7 +563,7 @@ func (r *executionTargetResource) Delete(ctx context.Context, req resource.Delet
 			return
 		}
 	}
-	addPlaceError(&resp.Diagnostics, err, "Failed to retire the place "+slug)
+	addPlaceError(&resp.Diagnostics, false, err, "Failed to retire the place "+slug)
 }
 
 // inUseDetail lists what still uses a place, as the service named it.

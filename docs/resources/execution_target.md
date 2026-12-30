@@ -9,7 +9,9 @@ place by `slug`: the organization's own, else the platform's.
 The service decides. A person needs what the console asks of them. A machine login (service principal) needs a custom
 role of its organization that names these operations exactly, and may manage only places the organization itself owns:
 
-- `biome:runtime.execution-targets.list`, `.create`, `.update`, `.retire`
+- `biome:runtime.execution-targets.list`, `.create`, `.update`
+- `biome:runtime.execution-targets.retire` (destroy): `terraform destroy` of a place by a machine login needs a Xema
+  that allows it and is refused before; until then a person retires the place in Xema
 - `biome:runner-enrollment.runtimes.enrollments.list` (ending a drain, and taking a retired place back)
 
 ## Destroy
