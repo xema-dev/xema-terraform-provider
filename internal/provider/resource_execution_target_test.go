@@ -12,6 +12,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
+	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -224,6 +225,81 @@ func TestExecutionTargetRevokedPlaceIsFinal(t *testing.T) {
 		r.Delete(ctx, resource.DeleteRequest{State: before}, &deleted)
 		if deleted.Diagnostics.HasError() || len(srv.called(http.MethodPatch))+len(srv.called(http.MethodPost)) != 0 {
 			t.Fatalf("delete: %v", deleted.Diagnostics)
+		}
+	}
+}
+
+// Core takes a planned value of max_data_classification only when it is the
+// configuration's, or the prior one with both set.
+func TestExecutionTargetRevokedPlaceMaximumPlansWhatCoreAccepts(t *testing.T) {
+	ctx := context.Background()
+	null, unknown := types.StringNull(), types.StringUnknown()
+	internal, secret := types.StringValue("internal"), types.StringValue("secret")
+	maximum := path.Root("max_data_classification")
+	for name, tc := range map[string]struct {
+		prior, config types.String
+		changes       bool
+	}{
+		"unset in configuration": {prior: internal, config: null, changes: true},
+		"set in configuration":   {prior: null, config: internal, changes: true},
+		"not yet known":          {prior: null, config: unknown, changes: true},
+		"another value":          {prior: internal, config: secret},
+	} {
+		s := &placesServer{rows: map[string]map[string]any{"build": placeRow("revoked")}}
+		r, srv := newPlaces(t, s, "org-1")
+		sch := schemaOf(t, r)
+		state := placePlan()
+		state.ID, state.Status, state.OwnerSpaceKind = types.StringValue("t-1"), types.StringValue("revoked"), types.StringValue("org")
+		state.OperatorKind, state.CredentialDelivery = types.StringValue("organization_external"), types.StringValue("one_time_exchange")
+		state.IsDefault, state.OrgID = types.BoolValue(false), types.StringValue("org-1")
+		state.MaxDataClassification = tc.prior
+		before := stateFrom(t, sch, state)
+		next := state
+		next.MaxDataClassification, next.Status = tc.config, unknown
+
+		proposed := tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, next).Raw}
+		planned := resource.ModifyPlanResponse{Plan: proposed}
+		r.ModifyPlan(ctx, resource.ModifyPlanRequest{State: before, Plan: proposed}, &planned)
+		if planned.Diagnostics.HasError() || planned.Diagnostics.WarningsCount() != 1 {
+			t.Fatalf("%s: plan: %v", name, planned.Diagnostics)
+		}
+		var got types.String
+		if diags := planned.Plan.GetAttribute(ctx, maximum, &got); diags.HasError() {
+			t.Fatalf("%s: %v", name, diags)
+		}
+		if !got.Equal(tc.config) && !(got.Equal(tc.prior) && !tc.prior.IsNull() && !tc.config.IsNull()) {
+			t.Fatalf("%s: core refuses %s", name, got)
+		}
+		if planned.Plan.Raw.Equal(before.Raw) == tc.changes {
+			t.Fatalf("%s: planned %s", name, planned.Plan.Raw)
+		}
+		if !tc.changes {
+			continue
+		}
+
+		if got.IsUnknown() {
+			if diags := planned.Plan.SetAttribute(ctx, maximum, secret); diags.HasError() {
+				t.Fatalf("%s: %v", name, diags)
+			}
+		}
+		updated := resource.UpdateResponse{State: before}
+		r.Update(ctx, resource.UpdateRequest{Plan: planned.Plan, State: before}, &updated)
+		if updated.Diagnostics.HasError() || updated.Diagnostics.WarningsCount() != 1 {
+			t.Fatalf("%s: update: %v", name, updated.Diagnostics)
+		}
+		if !updated.State.Raw.Equal(planned.Plan.Raw) {
+			t.Fatalf("%s: state %s, planned %s", name, updated.State.Raw, planned.Plan.Raw)
+		}
+
+		// A person turns the place on between the plan and the apply.
+		s.rows["build"] = placeRow("provisioning")
+		reopened := resource.UpdateResponse{State: before}
+		r.Update(ctx, resource.UpdateRequest{Plan: planned.Plan, State: before}, &reopened)
+		if !reopened.Diagnostics.HasError() {
+			t.Fatalf("%s: a place turned on since the plan must be planned again", name)
+		}
+		if len(srv.called(http.MethodPatch))+len(srv.called(http.MethodPost)) != 0 {
+			t.Fatalf("%s: nothing may be sent", name)
 		}
 	}
 }
