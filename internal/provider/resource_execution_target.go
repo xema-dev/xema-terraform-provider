@@ -209,8 +209,8 @@ func orgPlace(c *client.Client, diags *diag.Diagnostics) bool {
 
 // ModifyPlan refuses a platform place at plan time, and plans no change to a
 // revoked place: Terraform never undoes a person's act. A new slug still
-// replaces it. A maximum set or unset on one side only stays planned: core
-// refuses a planned value that is neither the configuration's nor, with both
+// replaces it. A maximum not yet known, or set or unset on one side only, stays
+// planned: core refuses a planned value that is neither the configuration's nor, with both
 // set, the prior one.
 func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if !req.Plan.Raw.IsNull() && r.client != nil && !orgPlace(r.client, &resp.Diagnostics) {
@@ -231,7 +231,9 @@ func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.M
 			return
 		}
 		resp.Plan.Raw = req.State.Raw
-		if plan.MaxDataClassification.IsNull() != state.MaxDataClassification.IsNull() {
+		// An unknown one may still resolve to none.
+		if plan.MaxDataClassification.IsUnknown() ||
+			plan.MaxDataClassification.IsNull() != state.MaxDataClassification.IsNull() {
 			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("max_data_classification"),
 				plan.MaxDataClassification)...)
 		}

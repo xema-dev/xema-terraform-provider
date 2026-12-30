@@ -38,8 +38,9 @@ A place that reads `status = "revoked"`, retired or shut in an emergency, is fin
 plan warns, no change the configuration states is applied to it, and nothing turns it on again: a person does that in
 Xema (someone who may manage it sends `PATCH /execution-targets/<slug>` to biome-host-api with the body
 `{"status":"provisioning"}`), after which the next plan applies the configuration. Or take it out of the configuration:
-`terraform state rm`, or destroy it, which changes nothing in Xema. A machine login may still end a drain. A changed
-maximum data classification shows as a change on such a place at each plan and is not applied.
+`terraform state rm`, or destroy it, which changes nothing in Xema. A machine login may still end a drain. A maximum
+data classification that is set or removed shows as a change on such a place at each plan and is not applied; a change
+from one value to another shows only the warning.
 
 A retired place keeps its slug. A create of a taken slug fails and says the place's state: somebody may have shut it on
 purpose. To manage it, import it (a revoked one after a person turned it on), or choose a new slug. After an import, a

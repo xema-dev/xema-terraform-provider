@@ -243,6 +243,7 @@ func TestExecutionTargetRevokedPlaceMaximumPlansWhatCoreAccepts(t *testing.T) {
 		"unset in configuration": {prior: internal, config: null, changes: true},
 		"set in configuration":   {prior: null, config: internal, changes: true},
 		"not yet known":          {prior: null, config: unknown, changes: true},
+		"not yet known, was set": {prior: internal, config: unknown, changes: true},
 		"another value":          {prior: internal, config: secret},
 	} {
 		s := &placesServer{rows: map[string]map[string]any{"build": placeRow("revoked")}}
