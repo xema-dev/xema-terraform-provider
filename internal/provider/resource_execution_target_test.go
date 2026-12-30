@@ -374,6 +374,12 @@ func TestExecutionTargetKeepsAPlaceWhoseDrainFailedAtCreate(t *testing.T) {
 	if !resp.Diagnostics.HasError() || resp.State.Raw.IsNull() || placeState(t, resp.State).Draining.ValueBool() {
 		t.Fatalf("diagnostics = %v", resp.Diagnostics)
 	}
+	detail := resp.Diagnostics.Errors()[0].Detail()
+	for _, want := range []string{"403", "`terraform untaint <address>`", "shuts it for good", machineLoginWrite} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q: %s", want, detail)
+		}
+	}
 }
 
 func TestExecutionTargetListIsPagedAndTheOwnPlaceWins(t *testing.T) {

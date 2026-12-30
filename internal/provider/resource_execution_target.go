@@ -397,7 +397,7 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 			plan.apply(place)
 			plan.OrgID = types.StringValue(r.client.Org())
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-			addPlaceActError(&resp.Diagnostics, err, "Created the place "+slug+" but failed to drain it", machineLoginWrite)
+			addDrainFailedAtCreate(&resp.Diagnostics, err, slug)
 			return
 		}
 		place = drained
@@ -405,6 +405,18 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 	plan.apply(place)
 	plan.OrgID = types.StringValue(r.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// addDrainFailedAtCreate reports a place that was created and could not be
+// drained. Terraform marks it tainted, and the replacement that follows would
+// retire it for good, so the error says how to keep it.
+func addDrainFailedAtCreate(diags *diag.Diagnostics, err error, slug string) {
+	var refusal diag.Diagnostics
+	summary := "Created the place " + slug + ", but it is not draining"
+	addPlaceActError(&refusal, err, summary, machineLoginWrite)
+	diags.AddError(summary, refusal.Errors()[0].Detail()+"\nTo keep the place, run `terraform untaint <address>`, then "+
+		"apply again, which drains it. Do not apply without that: Terraform marked the place tainted, so the apply "+
+		"would replace it, which shuts it for good, and only a person can turn it on again.")
 }
 
 // reopenHow says how a person puts a revoked place back in service.

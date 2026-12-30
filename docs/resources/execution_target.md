@@ -22,6 +22,16 @@ Destroy retires the place in one call. While anything uses it (a runner, a bindi
 process) the service refuses, lists what uses it and changes nothing: the place keeps working and stays in state. The
 provider drains nothing on its own. To let a place empty, set `draining = true`, apply, and destroy later.
 
+## Replacing a place, and a drain that fails at create
+
+By default a replacement (`-replace`, a tainted resource, or a slug changed and then changed back) retires the old place
+first and then fails on the slug that is taken, its own or the earlier one. With `lifecycle { create_before_destroy =
+true }` it fails before anything is retired.
+
+A create with `draining = true` whose drain fails leaves the new place in state, tainted. To keep it, run
+`terraform untaint <address>`, then apply again, which drains it. Applying without that replaces it, which shuts the
+place for good: only a person can turn it on again.
+
 ## Retired and shut places, and taken slugs
 
 A place that reads `status = "revoked"`, retired or shut in an emergency, is final for Terraform. It stays in state, each
