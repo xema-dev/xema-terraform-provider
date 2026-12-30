@@ -356,7 +356,7 @@ func TestPlaceErrorSaysWhatARefusalMeans(t *testing.T) {
 		want, mustMiss string
 	}{
 		"403":               {status: http.StatusForbidden, want: machineLoginPlaceActs},
-		"403 retire":        {status: http.StatusForbidden, want: machineLoginRetire},
+		"403 shut":          {status: http.StatusForbidden, code: codeShutPersonOnly, want: "a person does it", mustMiss: machineLoginPlaceActs},
 		"403 default place": {status: http.StatusForbidden, code: codeOrgDefaultPlace, want: "default place", mustMiss: machineLoginPlaceActs},
 		"403 platform":      {status: http.StatusForbidden, platform: true, want: "set the provider `org`", mustMiss: machineLoginPlaceActs},
 		"404":               {status: http.StatusNotFound, want: "too old to have this route"},
@@ -368,6 +368,30 @@ func TestPlaceErrorSaysWhatARefusalMeans(t *testing.T) {
 		detail := diags.Errors()[0].Detail()
 		if !strings.Contains(detail, tc.want) || (tc.mustMiss != "" && strings.Contains(detail, tc.mustMiss)) {
 			t.Errorf("%s: %s", name, detail)
+		}
+	}
+}
+
+func TestPlaceActErrorSaysOnlyWhatThatActNeeds(t *testing.T) {
+	for name, note := range map[string]string{"retire": machineLoginRetire, "write": machineLoginWrite} {
+		var diags diag.Diagnostics
+		addPlaceActError(&diags, &client.APIError{Status: http.StatusForbidden}, "Failed", note)
+		detail := diags.Errors()[0].Detail()
+		if !strings.Contains(detail, note) || strings.Contains(detail, "terraform destroy") != (name == "retire") {
+			t.Errorf("%s: %s", name, detail)
+		}
+	}
+}
+
+func TestRunnerEnrollmentRefusalFollowsTheScope(t *testing.T) {
+	for org, want := range map[string]string{"org-1": machineLoginPlaceActs, "": "set the provider `org`"} {
+		srv := newFakeKindServer(t, func(_ seenCall, w http.ResponseWriter) {
+			writeAPIError(w, http.StatusForbidden, "FORBIDDEN", "no")
+		})
+		r := &runnerEnrollmentResource{client: client.New(srv.URL, org, "tok", srv.Client()).WithAPIBaseURL(srv.URL)}
+		resp := createRunner(t, r)
+		if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), want) {
+			t.Errorf("org %q: %v", org, resp.Diagnostics)
 		}
 	}
 }
