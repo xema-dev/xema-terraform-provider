@@ -22,6 +22,9 @@ import (
 const (
 	codeAuthorityProjectionBehind = "AUTHORITY_PROJECTION_BEHIND"
 	codePeerServiceUnavailable    = "PEER_SERVICE_UNAVAILABLE"
+	// A service that cannot read who a machine login is refuses its write
+	// with this 503, before writing anything.
+	codeMachineLoginCreatorUnread = "MACHINE_LOGIN_CREATOR_UNREAD"
 
 	// authorityRetryBudget bounds the retries of one request, from its first
 	// refusal; a context deadline or cancellation ends them sooner. Terraform
@@ -35,21 +38,26 @@ const (
 	authorityMaxBackoff   = 10 * time.Second
 )
 
-// authorityBehind reports whether e is that refusal, direct or relayed. No
-// other 503 matches.
-func (e *APIError) authorityBehind() bool {
-	if e.Status != http.StatusServiceUnavailable {
-		return false
+// retryableCode returns the code of a refusal that is safe to send again: that
+// one, direct or relayed, or an unreadable machine login. No other 503 has one.
+func (e *APIError) retryableCode() string {
+	switch {
+	case e.Status != http.StatusServiceUnavailable:
+		return ""
+	case e.Code == codeAuthorityProjectionBehind || e.Code == codeMachineLoginCreatorUnread:
+		return e.Code
+	case e.Code == codePeerServiceUnavailable && e.UpstreamCode == codeAuthorityProjectionBehind:
+		return e.UpstreamCode
+	default:
+		return ""
 	}
-	return e.Code == codeAuthorityProjectionBehind ||
-		(e.Code == codePeerServiceUnavailable && e.UpstreamCode == codeAuthorityProjectionBehind)
 }
 
 // giveUp records on the refusal how long it was retried and, when the context
 // ended the wait, why. The refusal stays the error, so every diagnostic that
 // quotes it says so.
 func (e *APIError) giveUp(waited time.Duration, cause error) *APIError {
-	e.retryNote = fmt.Sprintf("still %s after retrying for %s", codeAuthorityProjectionBehind, waited.Round(time.Second))
+	e.retryNote = fmt.Sprintf("still %s after retrying for %s", e.retryableCode(), waited.Round(time.Second))
 	if cause != nil {
 		e.retryNote += ": " + cause.Error()
 		e.cause = cause
@@ -58,8 +66,8 @@ func (e *APIError) giveUp(waited time.Duration, cause error) *APIError {
 }
 
 // send performs one request and returns the 2xx answer's status and raw body,
-// sending it again while the answer is the authority-behind refusal. A non-2xx
-// answer is the APIError.
+// sending it again while the answer is a retryable refusal. A non-2xx answer is
+// the APIError.
 func (c *Client) send(ctx context.Context, method, url string, headers map[string]string, body any, withOrg bool) (response, []byte, error) {
 	payload, err := encodeBody(body)
 	if err != nil {
@@ -73,7 +81,7 @@ func (c *Client) send(ctx context.Context, method, url string, headers map[strin
 	for {
 		res, raw, err := c.roundTrip(ctx, method, url, headers, payload, withOrg)
 		var apiErr *APIError
-		if !errors.As(err, &apiErr) || !apiErr.authorityBehind() {
+		if !errors.As(err, &apiErr) || apiErr.retryableCode() == "" {
 			// The context ending a re-sent request still reports the refusal.
 			if err != nil && refused != nil && ctx.Err() != nil {
 				return response{}, nil, refused.giveUp(c.now().Sub(since), ctx.Err())
@@ -96,7 +104,8 @@ func (c *Client) send(ctx context.Context, method, url string, headers map[strin
 		if waited+wait >= authorityRetryBudget {
 			return response{}, nil, refused.giveUp(waited, nil)
 		}
-		tflog.Info(ctx, "authority projection is behind, retrying", map[string]any{
+		tflog.Info(ctx, "the service cannot judge the request yet, retrying", map[string]any{
+			"code":        apiErr.retryableCode(),
 			"method":      method,
 			"url":         url,
 			"retry_after": wait.String(),

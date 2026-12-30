@@ -5,7 +5,8 @@ the organization's routes; without `org` the platform's.
 
 ## Who may manage it
 
-The service decides. A machine login (service principal) needs a custom role of its organization that names the exact
+The service decides. A machine login may list, add and drain the runners of its organization's own places, never of a
+member's own place or of one of Xema's. A machine login (service principal) needs a custom role of its organization that names the exact
 operations: `biome:runner-enrollment.runtimes.enrollments.list`, `.create` and `.drain`. The platform routes are for a
 person only.
 
@@ -14,7 +15,7 @@ A machine login also needs a biome-host-api that admits machine logins on enroll
 ## The one-time code
 
 The code that pairs the machine never enters Terraform state, plan output or logs. After the create the runner waits in
-`pending_claim`, and a person gets the code with "new code" on the runner. An expired code (`claim_expired`) changes
+`pending_claim`, and a person gets the code in Xema with "new code" on the runner. An expired code (`claim_expired`) changes
 nothing in the plan: a person asks for a new one. "Confirm the machine is gone" is a person's act too.
 
 ## Destroy
