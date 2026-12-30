@@ -349,16 +349,25 @@ func TestRunnerEnrollmentAfterImportRecordsWithAWarningAndThenPlansNothing(t *te
 }
 
 func TestPlaceErrorSaysWhatARefusalMeans(t *testing.T) {
-	for status, want := range map[int]string{
-		http.StatusForbidden: "may not do this",
-		http.StatusNotFound:  "does not mean it was removed",
-		http.StatusConflict:  "",
+	for name, tc := range map[string]struct {
+		status         int
+		code           string
+		platform       bool
+		want, mustMiss string
+	}{
+		"403":               {status: http.StatusForbidden, want: machineLoginPlaceActs},
+		"403 retire":        {status: http.StatusForbidden, want: machineLoginRetire},
+		"403 default place": {status: http.StatusForbidden, code: codeOrgDefaultPlace, want: "default place", mustMiss: machineLoginPlaceActs},
+		"403 platform":      {status: http.StatusForbidden, platform: true, want: "set the provider `org`", mustMiss: machineLoginPlaceActs},
+		"404":               {status: http.StatusNotFound, want: "too old to have this route"},
+		"404 platform":      {status: http.StatusNotFound, platform: true, want: "too old to have this route", mustMiss: "a member's own"},
+		"409":               {status: http.StatusConflict, mustMiss: "\n"},
 	} {
 		var diags diag.Diagnostics
-		addPlaceError(&diags, &client.APIError{Status: status}, "Failed")
+		addPlaceError(&diags, tc.platform, &client.APIError{Status: tc.status, Code: tc.code}, "Failed")
 		detail := diags.Errors()[0].Detail()
-		if !strings.Contains(detail, want) || (want == "" && strings.Count(detail, "\n") != 0) {
-			t.Errorf("%d: %s", status, detail)
+		if !strings.Contains(detail, tc.want) || (tc.mustMiss != "" && strings.Contains(detail, tc.mustMiss)) {
+			t.Errorf("%s: %s", name, detail)
 		}
 	}
 }

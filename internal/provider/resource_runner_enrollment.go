@@ -347,7 +347,7 @@ func (r *runnerEnrollmentResource) Create(ctx context.Context, req resource.Crea
 		return
 	}
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, "Failed to enroll the runner "+body.Name)
+		addPlaceError(&resp.Diagnostics, !r.client.HasOrg(), err, "Failed to enroll the runner "+body.Name)
 		return
 	}
 	plan.apply(created)
@@ -365,7 +365,7 @@ func (r *runnerEnrollmentResource) Read(ctx context.Context, req resource.ReadRe
 	}
 	found, err := findRunner(ctx, r.client, state.ExecutionTargetID.ValueString(), state.ID.ValueString())
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, "Failed to read the runner "+state.ID.ValueString())
+		addPlaceError(&resp.Diagnostics, !r.client.HasOrg(), err, "Failed to read the runner "+state.ID.ValueString())
 		return
 	}
 	if found == nil {
@@ -391,7 +391,7 @@ func (r *runnerEnrollmentResource) Update(ctx context.Context, req resource.Upda
 	}
 	found, err := findRunner(ctx, r.client, plan.ExecutionTargetID.ValueString(), plan.ID.ValueString())
 	if err != nil {
-		addPlaceError(&resp.Diagnostics, err, "Failed to read the runner "+plan.ID.ValueString())
+		addPlaceError(&resp.Diagnostics, !r.client.HasOrg(), err, "Failed to read the runner "+plan.ID.ValueString())
 		return
 	}
 	if found == nil {
@@ -431,7 +431,7 @@ func (r *runnerEnrollmentResource) Delete(ctx context.Context, req resource.Dele
 				return
 			}
 		}
-		addPlaceError(&resp.Diagnostics, err, "Failed to drain the runner "+state.Name.ValueString())
+		addPlaceError(&resp.Diagnostics, !r.client.HasOrg(), err, "Failed to drain the runner "+state.Name.ValueString())
 		return
 	}
 	r.awaitRevoked(ctx, targetID, id, state.Name.ValueString(), &resp.Diagnostics)
@@ -449,7 +449,7 @@ func (r *runnerEnrollmentResource) awaitRevoked(ctx context.Context, targetID, i
 	for {
 		found, err := findRunner(ctx, r.client, targetID, id)
 		if err != nil {
-			addPlaceError(diags, err, "Failed to read the runner "+name)
+			addPlaceError(diags, !r.client.HasOrg(), err, "Failed to read the runner "+name)
 			return
 		}
 		if found == nil {
