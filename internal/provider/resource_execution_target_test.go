@@ -243,6 +243,7 @@ func TestExecutionTargetRevokedPlaceMaximumPlansWhatCoreAccepts(t *testing.T) {
 		"unset in configuration": {prior: internal, config: null, changes: true},
 		"set in configuration":   {prior: null, config: internal, changes: true},
 		"not yet known":          {prior: null, config: unknown, changes: true},
+		"not yet known, was set": {prior: internal, config: unknown, changes: true},
 		"another value":          {prior: internal, config: secret},
 	} {
 		s := &placesServer{rows: map[string]map[string]any{"build": placeRow("revoked")}}
@@ -373,6 +374,12 @@ func TestExecutionTargetKeepsAPlaceWhoseDrainFailedAtCreate(t *testing.T) {
 	resp := createPlace(t, r, plan)
 	if !resp.Diagnostics.HasError() || resp.State.Raw.IsNull() || placeState(t, resp.State).Draining.ValueBool() {
 		t.Fatalf("diagnostics = %v", resp.Diagnostics)
+	}
+	detail := resp.Diagnostics.Errors()[0].Detail()
+	for _, want := range []string{"403", "`terraform untaint <address>`", "shuts it for good", machineLoginWrite} {
+		if !strings.Contains(detail, want) {
+			t.Errorf("detail lacks %q: %s", want, detail)
+		}
 	}
 }
 

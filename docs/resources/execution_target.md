@@ -22,14 +22,25 @@ Destroy retires the place in one call. While anything uses it (a runner, a bindi
 process) the service refuses, lists what uses it and changes nothing: the place keeps working and stays in state. The
 provider drains nothing on its own. To let a place empty, set `draining = true`, apply, and destroy later.
 
+## Replacing a place, and a drain that fails at create
+
+By default a replacement (`-replace`, a tainted resource, or a slug changed and then changed back) retires the old place
+first and then fails on the slug that is taken, its own or the earlier one. With `lifecycle { create_before_destroy =
+true }` it fails before anything is retired.
+
+A create with `draining = true` whose drain fails leaves the new place in state, tainted. To keep it, run
+`terraform untaint <address>`, then apply again, which drains it. Applying without that replaces it, which shuts the
+place for good: only a person can turn it on again.
+
 ## Retired and shut places, and taken slugs
 
 A place that reads `status = "revoked"`, retired or shut in an emergency, is final for Terraform. It stays in state, each
 plan warns, no change the configuration states is applied to it, and nothing turns it on again: a person does that in
 Xema (someone who may manage it sends `PATCH /execution-targets/<slug>` to biome-host-api with the body
 `{"status":"provisioning"}`), after which the next plan applies the configuration. Or take it out of the configuration:
-`terraform state rm`, or destroy it, which changes nothing in Xema. A machine login may still end a drain. A changed
-maximum data classification shows as a change on such a place at each plan and is not applied.
+`terraform state rm`, or destroy it, which changes nothing in Xema. A machine login may still end a drain. A maximum
+data classification that is set or removed shows as a change on such a place at each plan and is not applied; a change
+from one value to another shows only the warning.
 
 A retired place keeps its slug. A create of a taken slug fails and says the place's state: somebody may have shut it on
 purpose. To manage it, import it (a revoked one after a person turned it on), or choose a new slug. After an import, a

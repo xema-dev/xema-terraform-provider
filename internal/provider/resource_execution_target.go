@@ -209,8 +209,8 @@ func orgPlace(c *client.Client, diags *diag.Diagnostics) bool {
 
 // ModifyPlan refuses a platform place at plan time, and plans no change to a
 // revoked place: Terraform never undoes a person's act. A new slug still
-// replaces it. A maximum set or unset on one side only stays planned: core
-// refuses a planned value that is neither the configuration's nor, with both
+// replaces it. A maximum not yet known, or set or unset on one side only, stays
+// planned: core refuses a planned value that is neither the configuration's nor, with both
 // set, the prior one.
 func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	if !req.Plan.Raw.IsNull() && r.client != nil && !orgPlace(r.client, &resp.Diagnostics) {
@@ -231,7 +231,9 @@ func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.M
 			return
 		}
 		resp.Plan.Raw = req.State.Raw
-		if plan.MaxDataClassification.IsNull() != state.MaxDataClassification.IsNull() {
+		// An unknown one may still resolve to none.
+		if plan.MaxDataClassification.IsUnknown() ||
+			plan.MaxDataClassification.IsNull() != state.MaxDataClassification.IsNull() {
 			resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("max_data_classification"),
 				plan.MaxDataClassification)...)
 		}
@@ -397,7 +399,7 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 			plan.apply(place)
 			plan.OrgID = types.StringValue(r.client.Org())
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-			addPlaceActError(&resp.Diagnostics, err, "Created the place "+slug+" but failed to drain it", machineLoginWrite)
+			addDrainFailedAtCreate(&resp.Diagnostics, err, slug)
 			return
 		}
 		place = drained
@@ -405,6 +407,18 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 	plan.apply(place)
 	plan.OrgID = types.StringValue(r.client.Org())
 	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
+}
+
+// addDrainFailedAtCreate reports a place that was created and could not be
+// drained. Terraform marks it tainted, and the replacement that follows would
+// retire it for good, so the error says how to keep it.
+func addDrainFailedAtCreate(diags *diag.Diagnostics, err error, slug string) {
+	var refusal diag.Diagnostics
+	summary := "Created the place " + slug + ", but it is not draining"
+	addPlaceActError(&refusal, err, summary, machineLoginWrite)
+	diags.AddError(summary, refusal.Errors()[0].Detail()+"\nTo keep the place, run `terraform untaint <address>`, then "+
+		"apply again, which drains it. Do not apply without that: Terraform marked the place tainted, so the apply "+
+		"would replace it, which shuts it for good, and only a person can turn it on again.")
 }
 
 // reopenHow says how a person puts a revoked place back in service.
