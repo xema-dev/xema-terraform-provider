@@ -347,3 +347,18 @@ func TestRunnerEnrollmentAfterImportRecordsWithAWarningAndThenPlansNothing(t *te
 		t.Fatal("recording must change nothing")
 	}
 }
+
+func TestPlaceErrorSaysWhatARefusalMeans(t *testing.T) {
+	for status, want := range map[int]string{
+		http.StatusForbidden: "may not do this",
+		http.StatusNotFound:  "does not mean it was removed",
+		http.StatusConflict:  "",
+	} {
+		var diags diag.Diagnostics
+		addPlaceError(&diags, &client.APIError{Status: status}, "Failed")
+		detail := diags.Errors()[0].Detail()
+		if !strings.Contains(detail, want) || (want == "" && strings.Count(detail, "\n") != 0) {
+			t.Errorf("%d: %s", status, detail)
+		}
+	}
+}

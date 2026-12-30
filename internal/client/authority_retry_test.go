@@ -62,6 +62,7 @@ func TestAuthorityBehindIsRetriedUntilItSucceeds(t *testing.T) {
 		waits            []time.Duration
 	}{
 		"direct, backoff":      {behindDirect, "", []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}},
+		"unread machine login": {`{"code":"MACHINE_LOGIN_CREATOR_UNREAD"}`, "", []time.Duration{time.Second, 2 * time.Second, 4 * time.Second}},
 		"relayed, Retry-After": {behindRelayed, "30", []time.Duration{30 * time.Second, 30 * time.Second, 30 * time.Second}},
 	} {
 		t.Run(name, func(t *testing.T) {

@@ -6,6 +6,7 @@
 - A redirect from https to plain http is refused. A token request (client credentials, refresh login, federation, GitHub OIDC) follows a redirect only to the same host over https. A refused redirect is shown without its query.
 - `xema_org_runtime_boot_image`: when `built_at` is not the imported image's build, the error names the variant's current `built_at`, and `create_before_destroy` for a move to another build.
 - `xema_execution_target`: a create takes back an existing slug only when that place is retired and has no working runner; a place the service does not list is an error, and so is a provider speaking for another organization (new computed `org_id`).
+- `xema_execution_target` and `xema_runner_enrollment`: a 403 or 404 says what it means for a machine login, and a 503 `MACHINE_LOGIN_CREATOR_UNREAD` is retried.
 - `xema_runner_enrollment`: list values are checked at plan, a taken name says an earlier create may hold it, and recording the unconfirmed settings of an imported runner warns.
 - New resource and data source `xema_execution_target`: a place to run of an organization, through the gateway (needs `api_base_url`). Destroy retires the place and is refused, with the list, while anything uses it. Needs a biome-host-api that serves the retire route.
 - New resource `xema_runner_enrollment`: a runner of a place, for an organization or (a person only) for the platform. The one-time pairing code never reaches Terraform; destroy drains the runner and waits for its revocation.
