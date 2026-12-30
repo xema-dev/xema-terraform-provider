@@ -115,9 +115,10 @@ func (r *executionTargetResource) Schema(_ context.Context, _ resource.SchemaReq
 			"service decides who may manage it; a machine login needs a custom role naming the exact operations. " +
 			"Destroying the resource retires the place, which the service refuses while anything uses it: nothing " +
 			"changes then and the place stays in state. Nothing is drained for you; set `draining = true`, apply, " +
-			"and destroy once the place is empty. A retired place keeps its slug: declaring the slug again takes it " +
-			"back only when no runner of it is working. A draining place, and a revoked one with working " +
-			"runners, is not put back in service by a create: import it. Declare `is_default = true` on at most one place of the organization.",
+			"and destroy once the place is empty. A place that reads `revoked`, retired or shut, is final: it stays " +
+			"in state, no plan changes it or turns it on again, and destroying it changes nothing. A taken slug, a " +
+			"retired place's included, is never taken over by a create: import it. Declare `is_default = true` on " +
+			"at most one place of the organization.",
 		Attributes: map[string]schema.Attribute{
 			"id": schema.StringAttribute{
 				Computed:      true,
@@ -206,12 +207,34 @@ func orgPlace(c *client.Client, diags *diag.Diagnostics) bool {
 	return false
 }
 
-// ModifyPlan refuses a platform place at plan time.
-func (r *executionTargetResource) ModifyPlan(_ context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
-	if r.client == nil || req.Plan.Raw.IsNull() {
+// ModifyPlan refuses a platform place at plan time, and plans no change to a
+// revoked place: Terraform never undoes a person's act. A new slug still
+// replaces it.
+func (r *executionTargetResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if !req.Plan.Raw.IsNull() && r.client != nil && !orgPlace(r.client, &resp.Diagnostics) {
 		return
 	}
-	orgPlace(r.client, &resp.Diagnostics)
+	if req.State.Raw.IsNull() {
+		return
+	}
+	var state executionTargetModel
+	resp.Diagnostics.Append(req.State.Get(ctx, &state)...)
+	if resp.Diagnostics.HasError() || state.Status.ValueString() != placeStatusRevoked {
+		return
+	}
+	if !req.Plan.Raw.IsNull() {
+		var plan executionTargetModel
+		resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
+		if resp.Diagnostics.HasError() || !plan.Slug.Equal(state.Slug) {
+			return
+		}
+		resp.Plan.Raw = req.State.Raw
+	}
+	slug := state.Slug.ValueString()
+	resp.Diagnostics.AddWarning("The place "+slug+" is retired in Xema",
+		"Its status is revoked: Terraform does not turn it on again or change it, and what the configuration "+
+			"states differently is not applied. A person turns it on in Xema ("+reopenHow(slug)+"), or take it out "+
+			"of the configuration (`terraform state rm <address>`, or destroy it, which changes nothing in Xema).")
 }
 
 // apply sets the model from the place as the service holds it.
@@ -355,10 +378,10 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 	var apiErr *client.APIError
 	switch {
 	case errors.As(err, &apiErr) && apiErr.Code == client.CodeExecutionTargetExists:
-		r.takeBack(ctx, plan, apiErr, resp)
+		r.refuseTaken(ctx, slug, apiErr, &resp.Diagnostics)
 		return
 	case err != nil:
-		addPlaceError(&resp.Diagnostics, false, err, "Failed to create the place "+slug)
+		addPlaceActError(&resp.Diagnostics, err, "Failed to create the place "+slug, machineLoginWrite)
 		return
 	}
 	if plan.Draining.ValueBool() {
@@ -368,7 +391,7 @@ func (r *executionTargetResource) Create(ctx context.Context, req resource.Creat
 			plan.apply(place)
 			plan.OrgID = types.StringValue(r.client.Org())
 			resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
-			addPlaceError(&resp.Diagnostics, false, err, "Created the place "+slug+" but failed to drain it")
+			addPlaceActError(&resp.Diagnostics, err, "Created the place "+slug+" but failed to drain it", machineLoginWrite)
 			return
 		}
 		place = drained
@@ -384,65 +407,25 @@ func reopenHow(slug string) string {
 		` to biome-host-api with {"status":"` + placeStatusProvisioning + `"}`
 }
 
-// takeBack answers a create of a slug that is taken. Only a retired place with
-// no working runner is put back in service, the plain destroy and create again.
-// Any other may have been shut, or be in use, on purpose: it is left alone.
-func (r *executionTargetResource) takeBack(ctx context.Context, plan executionTargetModel, refused *client.APIError, resp *resource.CreateResponse) {
-	slug := plan.Slug.ValueString()
+// refuseTaken answers a create of a slug that is taken. The place is left
+// alone: it may be shut, or in use, on purpose.
+func (r *executionTargetResource) refuseTaken(ctx context.Context, slug string, refused *client.APIError, diags *diag.Diagnostics) {
 	summary := "Failed to create the place " + slug
 	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
-	if err != nil {
-		addPlaceError(&resp.Diagnostics, false, err, summary)
-		return
-	}
-	if place == nil {
-		addPlaceError(&resp.Diagnostics, false, refused, summary)
-		return
-	}
-	working := false
-	if place.Status == placeStatusRevoked {
-		if working, err = r.hasWorkingRunner(ctx, place.ID); err != nil {
-			addPlaceError(&resp.Diagnostics, false, err, summary)
-			return
-		}
-	}
-	if place.Status != placeStatusRevoked || working {
-		if working {
-			resp.Diagnostics.AddError("The place "+slug+" was revoked",
-				fmt.Sprintf("Somebody revoked it while its runners stand, and Terraform does not undo that. A person "+
-					"must reopen it (%s); then import it: terraform import <address> %s", reopenHow(slug), slug))
-			return
-		}
-		resp.Diagnostics.AddError("The place "+slug+" already exists",
+	switch {
+	case err != nil:
+		addPlaceError(diags, false, err, summary)
+	case place == nil:
+		addPlaceError(diags, false, refused, summary)
+	case place.Status == placeStatusRevoked:
+		diags.AddError("The place "+slug+" is retired in Xema",
+			fmt.Sprintf("Its state is revoked, and Terraform does not turn it on again. A person turns it on in Xema "+
+				"(%s), then import it: terraform import <address> %s. Or choose a new slug.", reopenHow(slug), slug))
+	default:
+		diags.AddError("The place "+slug+" already exists",
 			fmt.Sprintf("Its state is %s. Somebody may have shut it on purpose, and Terraform does not undo that by "+
 				"itself. To manage it, import it: terraform import <address> %s", place.Status, slug))
-		return
 	}
-	if place.OperatorKind != orgPlaceOperatorKind || place.CredentialDelivery != orgPlaceCredentialDelivery {
-		resp.Diagnostics.AddError("The place "+slug+" cannot be taken back",
-			fmt.Sprintf("It holds operator_kind %s with credential_delivery %s, and a new place states %s with %s. "+
-				"Neither can change: choose a new slug.",
-				place.OperatorKind, place.CredentialDelivery, orgPlaceOperatorKind, orgPlaceCredentialDelivery))
-		return
-	}
-	body := plan.settings(ctx, nil, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	body["status"] = placeStatusProvisioning
-	if plan.Draining.ValueBool() {
-		body["status"] = placeStatusDraining
-	}
-	taken, err := r.client.UpdateExecutionTarget(ctx, slug, body)
-	if err != nil {
-		addPlaceError(&resp.Diagnostics, false, err, "Failed to take back the place "+slug)
-		return
-	}
-	resp.Diagnostics.AddWarning("Took back a retired place",
-		fmt.Sprintf("The place %s had been retired and is in use by this resource again, with the declared values.", slug))
-	plan.apply(taken)
-	plan.OrgID = types.StringValue(r.client.Org())
-	resp.Diagnostics.Append(resp.State.Set(ctx, &plan)...)
 }
 
 func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -461,22 +444,6 @@ func (r *executionTargetResource) Read(ctx context.Context, req resource.ReadReq
 	if place == nil {
 		addAbsent(r.client, &resp.Diagnostics, "the place "+slug)
 		return
-	}
-	if place.Status == placeStatusRevoked {
-		// A retire leaves no working runner: with one, a person revoked the
-		// place, and dropping it would let the next apply undo that.
-		working, err := r.hasWorkingRunner(ctx, place.ID)
-		if err != nil {
-			addPlaceError(&resp.Diagnostics, false, err, "Failed to read the runners of the place "+slug)
-			return
-		}
-		if !working {
-			resp.State.RemoveResource(ctx)
-			return
-		}
-		resp.Diagnostics.AddWarning("The place "+slug+" was revoked",
-			"Somebody revoked it while its runners stand. It takes no work and stays so: Terraform does not put it "+
-				"back in service, a person must reopen it: "+reopenHow(slug)+".")
 	}
 	state.apply(place)
 	state.OrgID = types.StringValue(r.client.Org())
@@ -498,16 +465,24 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	// The plan may be older than a revoke: read the place before changing it.
+	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
+	if err != nil {
+		addPlaceError(&resp.Diagnostics, false, err, "Failed to read the place "+slug)
+		return
+	}
+	if place == nil {
+		addAbsent(r.client, &resp.Diagnostics, "the place "+slug)
+		return
+	}
+	if place.Status == placeStatusRevoked {
+		resp.Diagnostics.AddError("The place "+slug+" is retired in Xema",
+			"It was revoked after the plan was made. Nothing was changed: plan again.")
+		return
+	}
 	if !plan.Draining.Equal(state.Draining) {
-		if state.Status.ValueString() == placeStatusRevoked {
-			resp.Diagnostics.AddError("The place "+slug+" was revoked",
-				"A revoked place takes no work already: set `draining = false`. A person must reopen the place "+
-					"before Terraform can drain it: "+reopenHow(slug)+".")
-			return
-		}
 		status := placeStatusDraining
 		if !plan.Draining.ValueBool() {
-			var err error
 			if status, err = r.resumedStatus(ctx, state.ID.ValueString()); err != nil {
 				addPlaceError(&resp.Diagnostics, false, err, "Failed to read the runners of the place "+slug)
 				return
@@ -515,20 +490,11 @@ func (r *executionTargetResource) Update(ctx context.Context, req resource.Updat
 		}
 		body["status"] = status
 	}
-	var place *client.ExecutionTarget
-	var err error
 	if len(body) > 0 {
-		place, err = r.client.UpdateExecutionTarget(ctx, slug, body)
-	} else {
-		place, err = findPlace(ctx, r.client, slug, spaceKindOrg)
-	}
-	if err != nil {
-		addPlaceError(&resp.Diagnostics, false, err, "Failed to update the place "+slug)
-		return
-	}
-	if place == nil {
-		addAbsent(r.client, &resp.Diagnostics, "the place "+slug)
-		return
+		if place, err = r.client.UpdateExecutionTarget(ctx, slug, body); err != nil {
+			addPlaceActError(&resp.Diagnostics, err, "Failed to update the place "+slug, machineLoginWrite)
+			return
+		}
 	}
 	plan.apply(place)
 	plan.OrgID = types.StringValue(r.client.Org())
@@ -546,7 +512,16 @@ func (r *executionTargetResource) Delete(ctx context.Context, req resource.Delet
 		return
 	}
 	slug := state.Slug.ValueString()
-	err := r.client.RetireExecutionTarget(ctx, slug)
+	// A revoked place is already out of service, and stays as a person left it.
+	place, err := findPlace(ctx, r.client, slug, spaceKindOrg)
+	if err != nil {
+		addPlaceError(&resp.Diagnostics, false, err, "Failed to read the place "+slug)
+		return
+	}
+	if place != nil && place.Status == placeStatusRevoked {
+		return
+	}
+	err = r.client.RetireExecutionTarget(ctx, slug)
 	if err == nil {
 		return
 	}
@@ -563,7 +538,7 @@ func (r *executionTargetResource) Delete(ctx context.Context, req resource.Delet
 			return
 		}
 	}
-	addPlaceError(&resp.Diagnostics, false, err, "Failed to retire the place "+slug)
+	addPlaceActError(&resp.Diagnostics, err, "Failed to retire the place "+slug, machineLoginRetire)
 }
 
 // inUseDetail lists what still uses a place, as the service named it.

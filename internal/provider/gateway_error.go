@@ -35,6 +35,14 @@ const machineLoginPlaceActs = "change its organization's own places and list, ad
 const machineLoginRetire = "`terraform destroy` of a place by a machine login needs a Xema that allows it and is " +
 	"refused before; until then a person retires the place in Xema."
 
+// machineLoginWrite says what a machine login needs to create or change a place.
+const machineLoginWrite = "Creating or changing a place by a machine login needs a Xema that allows it and is " +
+	"refused before; until then a person does it in Xema."
+
+// codeShutPersonOnly refuses a machine login that would shut a place or bring a
+// revoked one back.
+const codeShutPersonOnly = "EXECUTION_TARGET_SHUT_PERSON_ONLY"
+
 // codeOrgDefaultPlace refuses a change to an organization's default place,
 // which the platform manages.
 const codeOrgDefaultPlace = "EXECUTION_TARGET_ORG_DEFAULT_MANAGED"
@@ -43,6 +51,16 @@ const codeOrgDefaultPlace = "EXECUTION_TARGET_ORG_DEFAULT_MANAGED"
 // in plain words what the service's 403 and 404 mean there. platform says the
 // call was on the platform's runner routes, which a provider with no `org` uses.
 func addPlaceError(diags *diag.Diagnostics, platform bool, err error, summary string) {
+	addPlaceRefusal(diags, platform, err, summary, "")
+}
+
+// addPlaceActError is addPlaceError for an act on a place; note says what a
+// machine login needs for that act.
+func addPlaceActError(diags *diag.Diagnostics, err error, summary, note string) {
+	addPlaceRefusal(diags, false, err, summary, note)
+}
+
+func addPlaceRefusal(diags *diag.Diagnostics, platform bool, err error, summary, note string) {
 	var apiErr *client.APIError
 	if !errors.As(err, &apiErr) {
 		addGatewayError(diags, err, summary)
@@ -53,12 +71,17 @@ func addPlaceError(diags *diag.Diagnostics, platform bool, err error, summary st
 	case apiErr.Status == http.StatusForbidden && apiErr.Code == codeOrgDefaultPlace:
 		reason = "This is the organization's default place, which the platform manages: the organization's " +
 			"administrators and machine logins may not change or retire it."
+	case apiErr.Status == http.StatusForbidden && apiErr.Code == codeShutPersonOnly:
+		reason = "Shutting a place, and turning a revoked one on again, are a person's acts: a person does it in Xema."
 	case apiErr.Status == http.StatusForbidden && platform:
 		reason = "The platform's runner routes are for a person the service admits, never a machine login. To manage " +
 			"an organization's runners, set the provider `org`."
 	case apiErr.Status == http.StatusForbidden:
 		reason = "This caller may not do this. A machine login may " + machineLoginPlaceActs +
-			", never a member's own place or one of Xema's. " + machineLoginRetire
+			", never a member's own place or one of Xema's."
+		if note != "" {
+			reason += " " + note
+		}
 	case apiErr.Status == http.StatusNotFound:
 		where := "it may be another organization's, a member's own or one of Xema's places. Check `org` and the place."
 		if platform {

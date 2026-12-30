@@ -157,42 +157,74 @@ func TestExecutionTargetCreateStatesWhoOperatesIt(t *testing.T) {
 	}
 }
 
-func TestExecutionTargetCreateTakesBackARetiredPlaceOnly(t *testing.T) {
-	cases := []struct {
-		name, status, operator, runner string
-		wantError                      string
-	}{
-		{name: "retired", status: "revoked", operator: "organization_external"},
-		{name: "retired, dead runner", status: "revoked", operator: "organization_external", runner: "revoked"},
-		{name: "revoked, runner", status: "revoked", operator: "organization_external", runner: "active", wantError: "reopen"},
-		{name: "revoked, rotating", status: "revoked", operator: "organization_external", runner: "rotating", wantError: "reopen"},
-		{name: "drained", status: "draining", operator: "organization_external", wantError: "draining"},
-		{name: "in service", status: "active", operator: "organization_external", wantError: "import"},
-		{name: "operated otherwise", status: "revoked", operator: "platform_external", wantError: "choose a new slug"},
+func TestExecutionTargetCreateNeverTakesATakenSlug(t *testing.T) {
+	for status, want := range map[string]string{"revoked": "reopen", "draining": "import", "active": "import"} {
+		s := &placesServer{rows: map[string]map[string]any{"build": placeRow(status)}}
+		if status == "revoked" {
+			want = "turns it on"
+		}
+		r, srv := newPlaces(t, s, "org-1")
+		resp := createPlace(t, r, placePlan())
+		if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), want) {
+			t.Fatalf("%s: %v", status, resp.Diagnostics)
+		}
+		if len(srv.called(http.MethodPatch)) != 0 || !resp.State.Raw.IsNull() {
+			t.Fatalf("%s: a refused create must change nothing", status)
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			row := placeRow(tc.status)
-			row["operatorKind"] = tc.operator
-			s := &placesServer{rows: map[string]map[string]any{"build": row}, runner: tc.runner}
-			r, srv := newPlaces(t, s, "org-1")
-			resp := createPlace(t, r, placePlan())
-			if tc.wantError != "" {
-				if !resp.Diagnostics.HasError() || !strings.Contains(resp.Diagnostics.Errors()[0].Detail(), tc.wantError) {
-					t.Fatalf("diagnostics = %v", resp.Diagnostics)
-				}
-				if len(srv.called(http.MethodPatch)) != 0 {
-					t.Fatal("a refused take-back must change nothing")
-				}
-				return
+}
+
+// A revoked place is final: no plan changes it, and a destroy sends nothing.
+func TestExecutionTargetRevokedPlaceIsFinal(t *testing.T) {
+	ctx := context.Background()
+	for _, runner := range []string{"", "active"} {
+		s := &placesServer{rows: map[string]map[string]any{"build": placeRow("revoked")}, runner: runner}
+		r, srv := newPlaces(t, s, "org-1")
+		sch := schemaOf(t, r)
+		state := placePlan()
+		state.ID, state.Status, state.OwnerSpaceKind = types.StringValue("t-1"), types.StringValue("revoked"), types.StringValue("org")
+		state.OrgID = types.StringValue("org-1")
+		before := stateFrom(t, sch, state)
+
+		read := resource.ReadResponse{State: before}
+		r.Read(ctx, resource.ReadRequest{State: before}, &read)
+		if read.Diagnostics.HasError() || read.State.Raw.IsNull() {
+			t.Fatalf("read: %v", read.Diagnostics)
+		}
+
+		for slug, kept := range map[string]bool{"build": true, "other": false} {
+			next := state
+			next.Slug, next.Draining, next.DisplayName = types.StringValue(slug), types.BoolValue(true), types.StringValue("New")
+			planned := tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, next).Raw}
+			resp := resource.ModifyPlanResponse{Plan: planned}
+			r.ModifyPlan(ctx, resource.ModifyPlanRequest{State: before, Plan: planned}, &resp)
+			warnings := 0
+			if kept {
+				warnings = 1
 			}
-			if resp.Diagnostics.HasError() || resp.Diagnostics.WarningsCount() != 1 {
-				t.Fatalf("diagnostics = %v", resp.Diagnostics)
+			if resp.Diagnostics.HasError() || resp.Plan.Raw.Equal(before.Raw) != kept || resp.Diagnostics.WarningsCount() != warnings {
+				t.Fatalf("plan %s: %v", slug, resp.Diagnostics)
 			}
-			if got := placeState(t, resp.State).Status.ValueString(); got != "provisioning" {
-				t.Fatalf("status = %s", got)
-			}
-		})
+		}
+
+		// A plan made before the revoke changes nothing either.
+		stale := state
+		stale.Status = types.StringValue("active")
+		next := stale
+		next.Draining = types.BoolValue(true)
+		updated := resource.UpdateResponse{State: stateFrom(t, sch, stale)}
+		r.Update(ctx, resource.UpdateRequest{
+			Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, next).Raw}, State: stateFrom(t, sch, stale),
+		}, &updated)
+		if !updated.Diagnostics.HasError() {
+			t.Fatal("a change to a revoked place must be refused")
+		}
+
+		deleted := resource.DeleteResponse{}
+		r.Delete(ctx, resource.DeleteRequest{State: before}, &deleted)
+		if deleted.Diagnostics.HasError() || len(srv.called(http.MethodPatch))+len(srv.called(http.MethodPost)) != 0 {
+			t.Fatalf("delete: %v", deleted.Diagnostics)
+		}
 	}
 }
 
@@ -203,7 +235,7 @@ func TestExecutionTargetReadKeepsWhatIsNotRetired(t *testing.T) {
 		org, runner   string
 		removed, fail bool
 	}{
-		"retired":             {rows: map[string]map[string]any{"build": placeRow("revoked")}, org: "org-1", removed: true},
+		"retired":             {rows: map[string]map[string]any{"build": placeRow("revoked")}, org: "org-1"},
 		"revoked by a person": {rows: map[string]map[string]any{"build": placeRow("revoked")}, org: "org-1", runner: "active"},
 		"not listed":          {rows: map[string]map[string]any{}, org: "org-1", fail: true},
 		"another org":         {rows: map[string]map[string]any{}, org: "org-2", fail: true},
@@ -329,10 +361,10 @@ func TestExecutionTargetReadAndImportAreStable(t *testing.T) {
 	}
 
 	row["status"] = "revoked"
-	gone := resource.ReadResponse{State: first.State}
-	r.Read(ctx, resource.ReadRequest{State: first.State}, &gone)
-	if !gone.State.Raw.IsNull() {
-		t.Fatal("a retired place must leave the state")
+	retired := resource.ReadResponse{State: first.State}
+	r.Read(ctx, resource.ReadRequest{State: first.State}, &retired)
+	if retired.State.Raw.IsNull() || placeState(t, retired.State).Status.ValueString() != "revoked" {
+		t.Fatal("a retired place must stay in state")
 	}
 }
 
@@ -423,33 +455,27 @@ func TestExecutionTargetRefusesAPlatformPlace(t *testing.T) {
 	}
 }
 
-func TestExecutionTargetRefusesADrainOfARevokedPlaceAndAnotherOrg(t *testing.T) {
+func TestExecutionTargetRefusesAnotherOrg(t *testing.T) {
 	ctx := context.Background()
-	for org, want := range map[string]string{"org-1": "draining = false", "org-2": "org-1"} {
-		s := &placesServer{rows: map[string]map[string]any{"build": placeRow("revoked")}, runner: "active"}
-		r, srv := newPlaces(t, s, org)
-		sch := schemaOf(t, r)
-		state := placePlan()
-		state.ID, state.Status, state.OwnerSpaceKind = types.StringValue("t-1"), types.StringValue("revoked"), types.StringValue("org")
-		state.OrgID = types.StringValue("org-1")
-		plan := state
-		plan.Draining = types.BoolValue(true)
-		updated := resource.UpdateResponse{State: stateFrom(t, sch, state)}
-		r.Update(ctx, resource.UpdateRequest{
-			Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, plan).Raw}, State: stateFrom(t, sch, state),
-		}, &updated)
-		if !updated.Diagnostics.HasError() || !strings.Contains(updated.Diagnostics.Errors()[0].Detail(), want) {
-			t.Fatalf("%s update: %v", org, updated.Diagnostics)
-		}
-		if org != "org-1" {
-			deleted := resource.DeleteResponse{}
-			r.Delete(ctx, resource.DeleteRequest{State: stateFrom(t, sch, state)}, &deleted)
-			if !deleted.Diagnostics.HasError() {
-				t.Fatal("another organization must not retire the place")
-			}
-		}
-		if len(srv.called(http.MethodPatch))+len(srv.called(http.MethodPost)) != 0 {
-			t.Fatalf("%s: nothing may be changed", org)
-		}
+	s := &placesServer{rows: map[string]map[string]any{"build": placeRow("active")}}
+	r, srv := newPlaces(t, s, "org-2")
+	sch := schemaOf(t, r)
+	state := placePlan()
+	state.ID, state.Status, state.OwnerSpaceKind = types.StringValue("t-1"), types.StringValue("active"), types.StringValue("org")
+	state.OrgID = types.StringValue("org-1")
+	plan := state
+	plan.Draining = types.BoolValue(true)
+	updated := resource.UpdateResponse{State: stateFrom(t, sch, state)}
+	r.Update(ctx, resource.UpdateRequest{
+		Plan: tfsdk.Plan{Schema: sch, Raw: stateFrom(t, sch, plan).Raw}, State: stateFrom(t, sch, state),
+	}, &updated)
+	deleted := resource.DeleteResponse{}
+	r.Delete(ctx, resource.DeleteRequest{State: stateFrom(t, sch, state)}, &deleted)
+	if !updated.Diagnostics.HasError() || !strings.Contains(updated.Diagnostics.Errors()[0].Detail(), "org-1") ||
+		!deleted.Diagnostics.HasError() {
+		t.Fatalf("update: %v, delete: %v", updated.Diagnostics, deleted.Diagnostics)
+	}
+	if len(srv.called(http.MethodPatch))+len(srv.called(http.MethodPost)) != 0 {
+		t.Fatal("nothing may be changed")
 	}
 }

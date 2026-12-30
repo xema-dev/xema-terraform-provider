@@ -7,12 +7,14 @@ place by `slug`: the organization's own, else the platform's.
 ## Who may manage it
 
 The service decides. A person needs what the console asks of them. A machine login (service principal) needs a custom
-role of its organization that names these operations exactly, and may manage only places the organization itself owns:
+role of its organization that names these operations exactly, and may manage only places the organization itself owns.
+Creating or changing a place by a machine login needs a Xema that allows it and is refused before; until then a person
+does it in Xema.
 
 - `biome:runtime.execution-targets.list`, `.create`, `.update`
 - `biome:runtime.execution-targets.retire` (destroy): `terraform destroy` of a place by a machine login needs a Xema
   that allows it and is refused before; until then a person retires the place in Xema
-- `biome:runner-enrollment.runtimes.enrollments.list` (ending a drain, and taking a retired place back)
+- `biome:runner-enrollment.runtimes.enrollments.list` (ending a drain)
 
 ## Destroy
 
@@ -20,19 +22,17 @@ Destroy retires the place in one call. While anything uses it (a runner, a bindi
 process) the service refuses, lists what uses it and changes nothing: the place keeps working and stays in state. The
 provider drains nothing on its own. To let a place empty, set `draining = true`, apply, and destroy later.
 
-## Taking a place back, and places shut by a person
+## Retired and shut places, and taken slugs
 
-A retired place keeps its slug. Declaring the slug again takes the place back, with a warning, only when it is retired
-and has no working runner (`active` or `rotating`): the plain destroy and create again. In every other case (revoked
-with working runners, draining, in service) the create fails and says the state: somebody may have shut it on purpose.
-To manage such a place, import it; the import and the next apply are the explicit act. After an import, a draining place
-shows `draining = true -> false` unless the configuration declares `draining = true`.
+A place that reads `status = "revoked"`, retired or shut in an emergency, is final for Terraform. It stays in state, each
+plan warns, no change the configuration states is applied to it, and nothing turns it on again: a person does that in
+Xema (someone who may manage it sends `PATCH /execution-targets/<slug>` to biome-host-api with the body
+`{"status":"provisioning"}`), after which the next plan applies the configuration. Or take it out of the configuration:
+`terraform state rm`, or destroy it, which changes nothing in Xema. A machine login may still end a drain.
 
-A place a person revoked while its runners stand stays in state with `status = "revoked"` and a warning, and Terraform
-does not put it back in service: a person must reopen it, and `draining` stays `false` until then. Someone who may manage
-the place reopens it with `PATCH /execution-targets/<slug>` of biome-host-api and the body `{"status":"provisioning"}`.
-A revoked place with no working runner cannot be told from a retired one: it leaves the state, and declaring it again
-takes it back.
+A retired place keeps its slug. A create of a taken slug fails and says the place's state: somebody may have shut it on
+purpose. To manage it, import it (a revoked one after a person turned it on), or choose a new slug. After an import, a
+draining place shows `draining = true -> false` unless the configuration declares `draining = true`.
 
 The service takes no expected version on a change. A change a person makes between the provider's read and its write,
 or after a plan was saved, can be overwritten, including a revoke: apply fresh plans, and check after an emergency act.
